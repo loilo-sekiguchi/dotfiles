@@ -153,46 +153,18 @@ vim.lsp.config('typescript_language_server', {
 
 vim.lsp.enable({ 'gopls', 'rust_analyzer', 'ruby_lsp', 'typescript_language_server' })
 
--- Created once. Creating an augroup clears it, so doing it per attach would drop
--- the autocmds already registered for other buffers.
-local highlight_group = vim.api.nvim_create_augroup("LSPDocumentHighlight", { clear = true })
-
-vim.api.nvim_create_autocmd('LspAttach', {
+vim.api.nvim_create_autocmd({ 'CursorHold', 'CursorHoldI' }, {
   callback = function(args)
-    local client = vim.lsp.get_client_by_id(args.data.client_id)
-    local bufnr = args.buf
-
-    -- The built-in K mapping is not enough: it gives way to the 'keywordprg' that
-    -- the Go and Ruby filetype plugins set.
-    if client:supports_method('textDocument/hover') then
-      map('n', 'K', vim.lsp.buf.hover, { buffer = bufnr, silent = true })
-    end
-
-    if client:supports_method('textDocument/documentHighlight') then
-      vim.api.nvim_clear_autocmds({ group = highlight_group, buffer = bufnr })
-      vim.api.nvim_create_autocmd({ "CursorHold", "CursorHoldI" }, {
-        buffer = bufnr,
-        group = highlight_group,
-        callback = function()
-          vim.lsp.buf.document_highlight()
-        end,
-      })
-      vim.api.nvim_create_autocmd({ "CursorMoved" }, {
-        buffer = bufnr,
-        group = highlight_group,
-        callback = function()
-          vim.lsp.buf.clear_references()
-        end,
-      })
+    if #vim.lsp.get_clients({ bufnr = args.buf, method = 'textDocument/documentHighlight' }) > 0 then
+      vim.lsp.buf.document_highlight()
     end
   end,
 })
+vim.api.nvim_create_autocmd('CursorMoved', { callback = vim.lsp.buf.clear_references })
 
 map('n', '<leader>K', vim.lsp.buf.hover)
 map('n', '<leader>gr', vim.lsp.buf.references)
 map('n', '<leader>gd', vim.lsp.buf.definition)
-map('n', '<C-]>', vim.lsp.buf.definition)
 map('n', '<leader>gD', vim.lsp.buf.declaration)
 map('n', '<leader>gi', vim.lsp.buf.implementation)
 map('n', '<leader>gt', vim.lsp.buf.type_definition)
-vim.diagnostic.config({ virtual_text = false })
