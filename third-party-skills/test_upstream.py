@@ -142,8 +142,15 @@ class WaitTest(unittest.TestCase):
                 None,
             ),
         }
-        read = mock.Mock(side_effect=[pages[1], pages[2]])
-        self.assertEqual(upstream.read_waited_commit(REPOSITORY, self.now, read), MIDDLE)
+        for status, accepted in (("ahead", True), ("diverged", False), ("behind", False)):
+            read = mock.Mock(side_effect=[pages[1], pages[2], ({"status": status}, None)])
+            if accepted:
+                self.assertEqual(
+                    upstream.read_waited_commit(REPOSITORY, self.now, read), MIDDLE
+                )
+                continue
+            with self.assertRaisesRegex(SkillError, "rewritten"):
+                upstream.read_waited_commit(REPOSITORY, self.now, read)
 
     def test_fails_when_every_push_is_recent(self):
         read = mock.Mock(

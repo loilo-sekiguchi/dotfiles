@@ -136,12 +136,15 @@ def read_waited_commit(repository, now=None, read=read_github):
 
     The dates inside a commit are not used, because whoever pushes the commit
     can write any date there. GitHub records the time of each push itself.
+
+    The commit must still be on the branch. A force push during the wait may be
+    the owner's way to withdraw a bad commit.
     """
     github = GITHUB_PATTERN.fullmatch(repository)
     if not github:
         raise SkillError("push times are only available for github.com")
     limit = (now or datetime.now(timezone.utc)) - timedelta(days=WAIT_DAYS)
-    ref, _ = read_default_branch(repository)
+    ref, head = read_default_branch(repository)
     url = (
         f"https://api.github.com/repos/{github[1]}/{github[2]}/activity"
         f"?ref={ref}&per_page=100"
@@ -151,6 +154,8 @@ def read_waited_commit(repository, now=None, read=read_github):
         for activity in activities:
             if datetime.fromisoformat(activity["timestamp"]) <= limit:
                 check_commit(activity["after"])
+                if not is_ancestor(github, activity["after"], head, read):
+                    raise SkillError("the default branch was rewritten during the wait")
                 return activity["after"]
         if not url:
             break
@@ -163,11 +168,14 @@ def has_waited(repository, commit, waited_commit, read=read_github):
     This also rejects a commit that exists only in a fork: GitHub serves those
     under the original repository's URL.
     """
-    if commit == waited_commit:
+    return is_ancestor(GITHUB_PATTERN.fullmatch(repository), commit, waited_commit, read)
+
+
+def is_ancestor(github, older, newer, read):
+    if older == newer:
         return True
-    github = GITHUB_PATTERN.fullmatch(repository)
     comparison, _ = read(
         f"https://api.github.com/repos/{github[1]}/{github[2]}"
-        f"/compare/{commit}...{waited_commit}?per_page=1"
+        f"/compare/{older}...{newer}?per_page=1"
     )
     return comparison["status"] in ("ahead", "identical")

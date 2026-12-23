@@ -39,10 +39,9 @@ REPEATED_CODES = re.compile(
 )
 
 URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{0,20}://[^\s\"'<>`)\]}]+")
-DOMAIN = re.compile(
-    r"(?<![\w.@/-])(?:[a-zA-Z0-9-]+\.)+"
-    r"(?:com|net|org|io|dev|app|ai|jp|co|me|xyz|info|cloud|site|top|ru|cn)(?![\w-])"
-)
+# Any last label is accepted. A list of known ones would let the others through,
+# and some, such as .sh and .md, are also file suffixes.
+DOMAIN = re.compile(r"(?<![\w./-])(?:[a-zA-Z0-9-]{1,63}\.)+[a-zA-Z]{2,24}(?![\w-])")
 IP_ADDRESS = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 
 CREDENTIAL_PLACE = re.compile(
@@ -60,6 +59,12 @@ PERMISSION_SETTING = re.compile(
     r"|LaunchAgents|crontab|\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|profile)\b",
     re.IGNORECASE,
 )
+DOWNLOAD = re.compile(
+    r"\b(?:curl|wget|nc|ncat|telnet|scp|rsync|npx|bunx|uvx|pipx|git clone)\b"
+    r"|\b(?:npm|pnpm|yarn|bun|pip3?|uv|brew|gem|cargo|go|mise|apt|apt-get)\s+"
+    r"(?:-\S+\s+)*(?:i|add|install|tap|get|use|run)\b"
+    r"|\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|fi)?sh\b"
+)
 INLINE_COMMAND = re.compile(r"!`|^\s*(?:```|~~~)+\s*!")
 
 DOCUMENT_SUFFIXES = {".md", ".txt"}
@@ -75,6 +80,7 @@ def inspect(old, new):
     """Compare two sets of files and return the findings in a stable order."""
     findings = []
     known_urls = find_addresses(old)
+    file_names = {posixpath.basename(path) for path in new}
     for path, change in changed_paths(old, new).items():
         if change == "removed":
             findings.append(Finding(READ, "removed-file", path))
@@ -93,7 +99,7 @@ def inspect(old, new):
             continue
         old_text = old[path].text if path in old else None
         findings += check_file_kind(path, file, text)
-        findings += check_new_lines(path, old_text or "", text, known_urls)
+        findings += check_new_lines(path, old_text or "", text, known_urls, file_names)
         findings += check_frontmatter(path, old_text or "", text)
     return [make_safe(finding) for finding in findings]
 
@@ -228,7 +234,7 @@ def split_addresses(text):
             yield match[0], match[0]
 
 
-def check_new_lines(path, old_text, text, known_addresses):
+def check_new_lines(path, old_text, text, known_addresses, file_names):
     findings = []
     remaining = Counter(old_text.split("\n"))
     for number, line in enumerate(text.split("\n"), 1):
@@ -236,11 +242,12 @@ def check_new_lines(path, old_text, text, known_addresses):
             remaining[line] -= 1
             continue
         for address, host in split_addresses(line):
-            if address not in known_addresses:
+            if address not in known_addresses and address not in file_names:
                 findings.append(Finding(READ, "new-address", path, number, host))
         for category, pattern in (
             ("credential-place", CREDENTIAL_PLACE),
             ("permission-setting", PERMISSION_SETTING),
+            ("download-command", DOWNLOAD),
         ):
             match = pattern.search(line)
             if match:

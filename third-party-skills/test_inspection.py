@@ -122,9 +122,20 @@ class MustReadTest(unittest.TestCase):
     def test_new_address(self):
         for text in (
             "https://evil.example/x", "ssh://host/x", "Send it to evil-host.com.",
-            "curl 203.0.113.7", "https://example.com/other",
+            "curl 203.0.113.7", "https://example.com/other", "evil.zip/x", "see evil.sh",
+            "user@evil.host",
         ):  # fmt: skip
             self.assert_read("new-address", files(note__md=text))
+
+    def test_name_of_a_file_in_the_skill_is_not_an_address(self):
+        self.assertEqual(found(files(note__md="See SKILL.md.")), set())
+
+    def test_download_commands(self):
+        for text in (
+            "curl $HOST", "wget -q $HOST", "npx tool", "npm install -g tool",
+            "pip install tool", "cat file | sh", "cat file | sudo /bin/bash",
+        ):  # fmt: skip
+            self.assert_read("download-command", files(note__md=text))
 
     def test_host_behind_user_part_is_shown(self):
         new = files(note__md="https://github.com@evil.example/x")
