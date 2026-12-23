@@ -44,9 +44,17 @@ mise:
 
 THIRD_PARTY_SKILLS=python3 -B $(DIR)third-party-skills/manage.py
 
+# These values can be copied from a web page. Written as $(NAME) in a recipe, a
+# value could run commands in make or in the shell, so recipes read the copies.
+unexport SKILL COMMIT REPOSITORY SKILL_PATH
+export INPUT_SKILL := $(value SKILL)
+export INPUT_COMMIT := $(value COMMIT)
+export INPUT_REPOSITORY := $(value REPOSITORY)
+export INPUT_SKILL_PATH := $(value SKILL_PATH)
+
 skills/inspect:
-	@$(THIRD_PARTY_SKILLS) inspect "$(SKILL)" --commit="$(COMMIT)" \
-		--repository="$(REPOSITORY)" --path="$(SKILL_PATH)" $(if $(FRESH),--fresh)
+	@$(THIRD_PARTY_SKILLS) inspect "$$INPUT_SKILL" --commit="$$INPUT_COMMIT" \
+		--repository="$$INPUT_REPOSITORY" --path="$$INPUT_SKILL_PATH" $(if $(FRESH),--fresh)
 
 skills/verify:
 	@$(THIRD_PARTY_SKILLS) verify

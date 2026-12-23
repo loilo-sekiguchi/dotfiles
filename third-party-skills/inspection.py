@@ -41,7 +41,7 @@ REPEATED_CODES = re.compile(
 URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{0,20}://[^\s\"'<>`)\]}]+")
 # Any last label is accepted. A list of known ones would let the others through,
 # and some, such as .sh and .md, are also file suffixes.
-DOMAIN = re.compile(r"(?<![\w./-])(?:[a-zA-Z0-9-]{1,63}\.)+[a-zA-Z]{2,24}(?![\w-])")
+DOMAIN = re.compile(r"(?<![\w./-])(?:[a-zA-Z0-9-]{1,63}\.)+[a-zA-Z]{2,24}(?![\w-])(?:/|:\d+)?")
 IP_ADDRESS = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 
 CREDENTIAL_PLACE = re.compile(
@@ -67,6 +67,9 @@ DOWNLOAD = re.compile(
 )
 INLINE_COMMAND = re.compile(r"!`|^\s*(?:```|~~~)+\s*!")
 
+# These change what git stores, and what a pull request shows of it.
+GIT_CONTROL_FILES = {".gitattributes", ".gitignore", ".gitmodules"}
+
 DOCUMENT_SUFFIXES = {".md", ".txt"}
 SETTING_SUFFIXES = {".json", ".yaml", ".yml", ".toml"}
 KNOWN_KEYS = {
@@ -80,7 +83,12 @@ def inspect(old, new):
     """Compare two sets of files and return the findings in a stable order."""
     findings = []
     known_urls = find_addresses(old)
-    file_names = {posixpath.basename(path) for path in new}
+    # Only names that look like documents: upstream could add a file "evil.com".
+    file_names = {
+        posixpath.basename(path)
+        for path in new
+        if posixpath.splitext(path)[1] in DOCUMENT_SUFFIXES | SETTING_SUFFIXES
+    }
     for path, change in changed_paths(old, new).items():
         if change == "removed":
             findings.append(Finding(READ, "removed-file", path))
@@ -117,6 +125,8 @@ def make_safe(finding):
 def check_name(path):
     if any(is_hidden(path, index) or path[index] < " " for index in range(len(path))):
         return [Finding(BLOCK, "hidden-character", path)]
+    if posixpath.basename(path).casefold() in GIT_CONTROL_FILES:
+        return [Finding(BLOCK, "git-control-file", path)]
     return []
 
 
@@ -231,7 +241,7 @@ def split_addresses(text):
         yield match[0], host
     for pattern in (DOMAIN, IP_ADDRESS):
         for match in pattern.finditer(URL.sub(" ", text)):
-            yield match[0], match[0]
+            yield match[0], re.split(r"[/:]", match[0])[0]
 
 
 def check_new_lines(path, old_text, text, known_addresses, file_names):

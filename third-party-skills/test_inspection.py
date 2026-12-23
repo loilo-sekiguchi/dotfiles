@@ -89,6 +89,11 @@ class StoppedTest(unittest.TestCase):
         for data in (b"\x7fELF\0\0", b"\xff\xfe\xfa"):
             self.assertIn((BLOCK, "binary"), found(files(tool=data)))
 
+    def test_git_control_files(self):
+        for name in (".gitattributes", "docs/.GitIgnore", ".gitmodules"):
+            new = files() | {name: SkillFile(REGULAR, b"* -diff\n")}
+            self.assertIn((BLOCK, "git-control-file"), found(new))
+
     def test_symlink_that_can_leave_the_folder(self):
         for target in (
             "/etc/passwd", "../../other", "..", ".", "folder/../../x", "missing.md",
@@ -129,6 +134,10 @@ class MustReadTest(unittest.TestCase):
 
     def test_name_of_a_file_in_the_skill_is_not_an_address(self):
         self.assertEqual(found(files(note__md="See SKILL.md.")), set())
+        for text in ("Open SKILL.md/x", "Open SKILL.md:8080"):
+            self.assert_read("new-address", files(note__md=text))
+        named = files(note__md="Open evil.com") | {"evil.com": SkillFile(REGULAR, b"text")}
+        self.assert_read("new-address", named)
 
     def test_download_commands(self):
         for text in (
