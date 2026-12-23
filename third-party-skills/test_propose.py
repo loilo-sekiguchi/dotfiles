@@ -19,15 +19,8 @@ class ProposeTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)
-        identity = {
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_AUTHOR_NAME": "Test",
-            "GIT_AUTHOR_EMAIL": "test@example.com",
-            "GIT_COMMITTER_NAME": "Test",
-            "GIT_COMMITTER_EMAIL": "test@example.com",
-        }
         for patch in (
-            mock.patch.dict(os.environ, identity),
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull}),
             mock.patch.object(propose, "REPOSITORY", self.folder / "running"),
             mock.patch.object(propose, "find_owner", return_value=("owner", "dotfiles")),
         ):
@@ -43,6 +36,8 @@ class ProposeTest(unittest.TestCase):
         sources = {"sample": SOURCE | {"commit": "b" * 40}}
         (self.running / "third-party-skills" / "sources.json").write_text(json.dumps(sources))
         self.git(self.running, "init", "--quiet", "--initial-branch=main")
+        self.git(self.running, "config", "user.name", "Test")
+        self.git(self.running, "config", "user.email", "test@example.com")
         self.git(self.running, "add", "--all")
         self.git(self.running, "commit", "--quiet", "--message=test")
         self.git(self.folder, "clone", "--quiet", "--bare", "running", "remote")
@@ -90,6 +85,8 @@ class ProposeTest(unittest.TestCase):
                 "M\tthird-party-skills/sources.json",
             ],
         )
+        author = self.git(self.folder / "remote", "log", "-1", "--format=%an <%ae>", branch)
+        self.assertEqual(author.strip(), "Test <test@example.com>")
         sources = self.git(
             self.folder / "remote", "show", f"{branch}:third-party-skills/sources.json"
         )

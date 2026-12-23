@@ -93,6 +93,11 @@ def propose(works, base, push_remote, reason, signature, describe_report):
     clone = works[0] / "dotfiles"
     url = git(REPOSITORY, "remote", "get-url", base_remote)
     git(REPOSITORY, "clone", "--quiet", "--branch", base_branch, "--", url, str(clone))
+    # A clone does not inherit the author that is set for this repository only.
+    for key in ("user.name", "user.email"):
+        value = git(REPOSITORY, "config", "--default", "", "--get", key)
+        if value:
+            git(clone, "config", key, value)
     names = [report["skill"] for report, _, _ in changes]
     branch = f"chore/skills-{'-'.join(names)}-{changes[0][0]['commit'][:7]}"
     git(clone, "switch", "--quiet", "--no-track", "--create", branch)
