@@ -111,9 +111,9 @@ def parse_listing(listing):
     return entries
 
 
-def read_default_branch(repository, protocols=("https",)):
+def read_default_branch(repository):
     """Return the ref name and the commit of the default branch."""
-    output = run_git(["ls-remote", "--symref", "--", repository, "HEAD"], protocols)
+    output = run_git(["ls-remote", "--symref", "--", repository, "HEAD"])
     ref = re.search(rb"^ref: (refs/heads/[\w./-]+)\tHEAD$", output, re.MULTILINE)
     commit = re.search(rb"^([0-9a-f]{40})\tHEAD$", output, re.MULTILINE)
     if not ref or not commit:

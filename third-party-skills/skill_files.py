@@ -53,23 +53,19 @@ def check_paths(paths):
     """
     seen = {}
     for path in paths:
-        parts = path.split("/")
-        for part in parts:
+        for part in path.split("/"):
             if part in ("", ".", "..") or part.casefold() == ".git":
                 raise SkillError(f"unsafe path: {safe_name(path)}")
-        for depth in range(1, len(parts) + 1):
-            prefix = "/".join(parts[:depth])
+        for prefix in path_prefixes(path):
             key = unicodedata.normalize("NFKC", prefix).casefold()
             if seen.setdefault(key, prefix) != prefix:
                 raise SkillError(f"two names point to one file: {safe_name(path)}")
 
 
-def check_size(files):
-    if len(files) > MAX_FILES:
-        raise SkillError(f"too many files: {len(files)}")
-    total = sum(len(file.data) for file in files.values())
-    if total > MAX_TOTAL_BYTES:
-        raise SkillError(f"too large: {total} bytes")
+def path_prefixes(path):
+    """Return the path of each folder above path, then path itself."""
+    parts = path.split("/")
+    return ["/".join(parts[:depth]) for depth in range(1, len(parts) + 1)]
 
 
 def read_folder(folder):

@@ -42,7 +42,8 @@ mise:
 	mise prune -y
 	mise reshim
 
-THIRD_PARTY_SKILLS=python3 -B $(DIR)third-party-skills/manage.py
+THIRD_PARTY_SKILLS_DIR=$(DIR)third-party-skills
+THIRD_PARTY_SKILLS=python3 -B $(THIRD_PARTY_SKILLS_DIR)/manage.py
 
 # These values can be copied from a web page. Written as $(NAME) in a recipe, a
 # value could run commands in make or in the shell, so recipes read the copies.
@@ -63,7 +64,7 @@ skills/outdated:
 	@$(THIRD_PARTY_SKILLS) outdated
 
 skills/test:
-	@python3 -B -m unittest discover -s $(DIR)third-party-skills
+	@python3 -B -m unittest discover -s $(THIRD_PARTY_SKILLS_DIR)
 
 VSCODE_CONFIG_DIR=${HOME}/Library/Application\ Support/Code/User
 VSCODE_CONFIG_FILES=settings.json keybindings.json snippets

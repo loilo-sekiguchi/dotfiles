@@ -2,7 +2,6 @@
 contains hidden characters or a working attack."""
 
 import base64
-import os
 import unittest
 
 from inspection import BLOCK, READ, inspect
@@ -197,5 +196,4 @@ class OutputTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
     unittest.main()

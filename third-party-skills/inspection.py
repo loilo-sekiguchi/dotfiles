@@ -4,9 +4,9 @@ import posixpath
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from skill_files import EXECUTABLE, SYMLINK, changed_paths, safe_name
+from skill_files import EXECUTABLE, SYMLINK, changed_paths, path_prefixes, safe_name
 
 BLOCK = "block"
 READ = "read"
@@ -66,6 +66,8 @@ DOWNLOAD = re.compile(
     r"|\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|fi)?sh\b"
 )
 INLINE_COMMAND = re.compile(r"!`|^\s*(?:```|~~~)+\s*!")
+# Any number of "../" first, then names only: no "." or ".." after a name.
+SYMLINK_TARGET = re.compile(r"(?:\.\./)*(?!\.\.?(?:/|$))[^/]+(?:/(?!\.\.?(?:/|$))[^/]+)*")
 
 # These change what git stores, and what a pull request shows of it.
 GIT_CONTROL_FILES = {".gitattributes", ".gitignore", ".gitmodules"}
@@ -105,21 +107,14 @@ def inspect(old, new):
         findings += check_encoded_text(path, text)
         if old.get(path) == file:
             continue
-        old_text = old[path].text if path in old else None
+        old_text = (old[path].text if path in old else None) or ""
         findings += check_file_kind(path, file, text)
-        findings += check_new_lines(path, old_text or "", text, known_urls, file_names)
-        findings += check_frontmatter(path, old_text or "", text)
-    return [make_safe(finding) for finding in findings]
-
-
-def make_safe(finding):
-    return Finding(
-        finding.level,
-        finding.category,
-        safe_name(finding.file),
-        finding.line,
-        safe_name(finding.note),
-    )
+        findings += check_new_lines(path, old_text, text, known_urls, file_names)
+        findings += check_frontmatter(path, old_text, text)
+    return [
+        replace(finding, file=safe_name(finding.file), note=safe_name(finding.note))
+        for finding in findings
+    ]
 
 
 def check_name(path):
@@ -199,18 +194,16 @@ def check_symlink(path, files):
     A link through another link, or one that goes down and up again, can end
     up outside although the text of its path stays inside.
     """
+    outside = [Finding(BLOCK, "symlink-outside", path)]
     target = files[path].text
-    allowed = False
-    if target and re.fullmatch(r"(?:\.\./)*(?!\.\.?(?:/|$))[^/]+(?:/(?!\.\.?(?:/|$))[^/]+)*", target):
-        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-        links = {name for name, file in files.items() if file.mode == SYMLINK}
-        parts = resolved.split("/")
-        prefixes = {"/".join(parts[:depth]) for depth in range(1, len(parts) + 1)}
-        exists = any(name == resolved or name.startswith(resolved + "/") for name in files)
-        allowed = exists and not prefixes & links
-    if allowed:
-        return [Finding(READ, "symlink", path)]
-    return [Finding(BLOCK, "symlink-outside", path)]
+    if not target or not SYMLINK_TARGET.fullmatch(target):
+        return outside
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    links = {name for name, file in files.items() if file.mode == SYMLINK}
+    exists = any(name == resolved or name.startswith(resolved + "/") for name in files)
+    if not exists or links.intersection(path_prefixes(resolved)):
+        return outside
+    return [Finding(READ, "symlink", path)]
 
 
 def check_file_kind(path, file, text):
