@@ -81,80 +81,77 @@ end)
 
 -- LSP
 
--- A server started inside a dependency follows the versions that the dependency asks for,
--- not the ones the project uses. So a dependency opened by a jump stays with the project's server.
-local function find_root(bufnr, server, markers, dependency_dirs)
-  local path = vim.api.nvim_buf_get_name(bufnr)
-  for _, dir in ipairs(dependency_dirs) do
-    if path:find(dir, 1, true) then
-      local client = vim.lsp.get_clients({ name = server })[1]
-      if client then
-        return client.root_dir
-      end
+-- A command on PATH may still fail in this directory: mise and rustup leave stand-in commands there
+-- for tools that are not set up. Starting one shows a warning, so try a harmless call first.
+local function start_if_usable(cmd, check_args)
+  local usable = {}
+  return function(dispatchers, config)
+    local key = config.root_dir or ''
+    if usable[key] == nil then
+      usable[key] = vim.fn.executable(cmd[1]) == 1
+        and vim.system({ cmd[1], unpack(check_args) }, { cwd = config.root_dir }):wait(5000).code == 0
+    end
+    if usable[key] then
+      return vim.lsp.rpc.start(cmd, dispatchers, { cwd = config.root_dir })
     end
   end
-  return vim.fs.root(bufnr, markers)
 end
 
-vim.lsp.config('gopls', {
-  cmd = { 'gopls' },
-  filetypes = { 'go', 'gomod', 'gowork' },
-  root_dir = function(bufnr, on_dir)
-    on_dir(find_root(bufnr, 'gopls', { 'go.work', 'go.mod', '.git' }, { '/pkg/mod/' }))
+-- By default, a dependency opened by a jump gets its own server. That server follows the versions
+-- the dependency asks for, not the ones the project uses.
+-- A server without a root is not shared with a project: it cannot resolve the project's imports.
+vim.lsp.config('*', {
+  reuse_client = function(client, config)
+    return client.name == config.name and not client:is_stopped()
+      and (client.root_dir ~= nil or config.root_dir == nil)
   end,
+})
+
+vim.lsp.config('gopls', {
+  cmd = start_if_usable({ 'gopls' }, { 'version' }),
+  filetypes = { 'go', 'gomod', 'gowork' },
+  root_markers = { 'go.work', 'go.mod', '.git' },
 })
 
 vim.lsp.config('rust_analyzer', {
-  cmd = { 'rust-analyzer' },
+  cmd = start_if_usable({ 'rust-analyzer' }, { '--version' }),
   filetypes = { 'rust' },
-  root_dir = function(bufnr, on_dir)
-    local root = find_root(bufnr, 'rust_analyzer', { 'Cargo.lock', 'Cargo.toml', '.git' },
-      { '/registry/src/', '/git/checkouts/', '/rustlib/src/' })
-    -- Being on PATH is not enough: rustup puts a rust-analyzer there that only fails
-    -- until the component is installed, which would show a warning for every Rust file.
-    vim.system({ 'rust-analyzer', '--version' }, { cwd = root }, function(result)
-      if result.code == 0 then
-        on_dir(root)
-      end
-    end)
-  end,
+  root_markers = { 'Cargo.lock', 'Cargo.toml', '.git' },
 })
 
 vim.lsp.config('ruby_lsp', {
-  cmd = { 'ruby-lsp' },
+  cmd = start_if_usable({ 'ruby-lsp' }, { '--version' }),
   filetypes = { 'ruby', 'eruby' },
-  root_dir = function(bufnr, on_dir)
-    on_dir(find_root(bufnr, 'ruby_lsp', { 'Gemfile', '.git' }, { '/gems/', '/lib/ruby/' }))
-  end,
+  root_markers = { 'Gemfile', '.git' },
 })
+
+-- The server shows an error when it finds no tsserver.js. TypeScript 7 has none.
+local function has_tsserver(root)
+  local command = vim.uv.fs_realpath(vim.fn.exepath('tsserver'))
+  return command and vim.fs.root(command, 'lib/tsserver.js')
+    or vim.fs.root(root or vim.fn.getcwd(), 'node_modules/typescript/lib/tsserver.js')
+end
 
 -- Not the server built into TypeScript 7 (`tsc --lsp`): it cannot follow imports
 -- through `baseUrl`, which older projects use and TypeScript 7 removed.
+local start_typescript = start_if_usable({ 'typescript-language-server', '--stdio' }, { '--version' })
 vim.lsp.config('typescript_language_server', {
-  cmd = { 'typescript-language-server', '--stdio' },
+  cmd = function(dispatchers, config)
+    return has_tsserver(config.root_dir) and start_typescript(dispatchers, config) or nil
+  end,
   filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact' },
   init_options = {
     disableAutomaticTypingAcquisition = true,
     tsserver = { fallbackPath = 'tsserver' },
   },
-  root_dir = function(bufnr, on_dir)
-    local lock_files = { 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb' }
-    local root = find_root(bufnr, 'typescript_language_server', { lock_files, 'package.json', '.git' },
-      { '/node_modules/' })
-    -- The server shows an error for every file when it finds no tsserver.js. TypeScript 7 has none.
-    local has_tsserver = vim.fn.executable('tsserver') == 1
-      or vim.fs.root(root or bufnr, 'node_modules/typescript/lib/tsserver.js')
-    if has_tsserver then
-      on_dir(root)
-    end
-  end,
+  root_markers = {
+    { 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb' },
+    'package.json',
+    '.git',
+  },
 })
 
-for _, server in ipairs({ 'gopls', 'rust_analyzer', 'ruby_lsp', 'typescript_language_server' }) do
-  if vim.fn.executable(vim.lsp.config[server].cmd[1]) == 1 then
-    vim.lsp.enable(server)
-  end
-end
+vim.lsp.enable({ 'gopls', 'rust_analyzer', 'ruby_lsp', 'typescript_language_server' })
 
 -- Created once. Creating an augroup clears it, so doing it per attach would drop
 -- the autocmds already registered for other buffers.
