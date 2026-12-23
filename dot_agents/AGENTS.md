@@ -36,3 +36,8 @@
 # Process Rules
 
 - Start long-running processes (dev servers, watchers, `tail`) with your tool's managed background feature (e.g., the Bash tool's `run_in_background`), not with `&` or `nohup`. Stop them with the matching tool (e.g., `TaskStop`) when you are done. In a sandbox, each command may run in its own sandbox, so a later command cannot `kill` or even list a process detached by an earlier one.
+
+# Agent Extension Rules
+
+- Do not install or update skills, plugins, or MCP servers yourself, by any means: a CLI, a built-in installer, or copying files. They run with the user's permissions in every later session.
+- When one is needed, propose it to the user. For third-party skills, propose the inspection and review flow in the `update-third-party-skill` skill.

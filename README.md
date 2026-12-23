@@ -32,17 +32,69 @@ copy in use. Move that directory away and run it again.
 
 Skills maintained outside this repository live under `dot_agents/skills/` like the handwritten ones.
 `third-party-skills/sources.json` records the repository, path and commit each one was copied from.
-The `skills` CLI is not used: it writes straight into the directory that running agents read, and it
-does not show what changed.
+The copies are never edited here.
+
+The upstream of a skill can be taken over after it was trusted once. Installing and updating therefore
+take the same path, and nothing is updated on a schedule. Ask an agent to use the
+`update-third-party-skill` skill, or run the steps by hand:
 
 ```bash
 $ make skills/outdated                 # compare the recorded commits with upstream
+$ make skills/inspect SKILL=grilling   # fetch into a temporary directory and inspect with fixed rules
+$ make skills/review WORK=<dir>        # review with a Claude process that has no tools
+$ make skills/propose WORK=<dir>       # commit in a temporary clone, push, and print the PR command
 $ make skills/verify                   # compare the copies here with the recorded commits
-$ make skills/inspect SKILL=grilling   # fetch an update into a temporary directory and inspect it
 ```
 
-`skills/inspect` takes the newest commit that has been on the default branch for 7 days, or `COMMIT`.
-A new skill also needs `REPOSITORY` and `SKILL_PATH`. `FRESH=1` inspects every file as if it were new.
+1. `inspect` takes the newest commit that has been on the default branch for 7 days, or `COMMIT`. A new
+   skill also needs `REPOSITORY` and `SKILL_PATH`. `FRESH=1` treats every file as new. It prints
+   `<dir>`, which holds the fetched files.
+2. `inspect` reports two kinds of findings. "stopped" is for hidden characters, encoded text, symlinks
+   that leave the folder, binary files, git control files and commits that have not waited 7 days.
+   "must be read" is for scripts, addresses, commands, settings and frontmatter.
+3. `review` counts everything except a well-formed "no problem" as not passed.
+4. `propose` needs a `REASON` from you when something was stopped or not passed. Set `PUSH_REMOTE` when
+   you cannot push to `origin`.
+5. You read the diff in the pull request and decide. The skill reaches this machine only through
+   `git pull` after the merge.
+
+Do not check out the branch of such a pull request in the running checkout. Its working tree is what
+every session loads. Do not let a normal session read the fetched files or the diff either: it has
+tools, so instructions hidden in the text could act through it.
+
+`make skills/test` tests the scripts. `make skills/test-reviewer` tests the reviewer with sample
+attacks and uses your Claude login.
+
+### Plugins, MCP servers and command-line tools
+
+- Claude Code plugins come only from the official marketplace, `claude-plugins-official`.
+- Codex plugins come only from OpenAI. Remove others under Plugins in the ChatGPT desktop app. The
+  built-in `skill-installer` is not used, because it skips the inspection above.
+- `~/.codex/config.toml` is not managed here: Codex and its app write to it themselves.
+- Agents do not install or update any of these on their own (`dot_agents/AGENTS.md`).
+- `cosense`, which the skill of the same name runs, is pinned in `dot_config/mise/`. To update it, change
+  the version in `config.toml`, run `mise lock --global`, and commit the lock files.
+
+### Limits set in Claude Code
+
+`dot_claude/settings.json` asks before a file tool changes a skill, and stops the shell commands that a
+skill can run while it loads (`disableSkillShellExecution`).
+
+### Accepted risks
+
+These are known and left as they are:
+
+- The official marketplace cannot be pinned to a commit, and its plugins update automatically.
+- `security-guidance` runs `pip install claude-agent-sdk` without a version when its venv is missing.
+- A plugin that is distributed to the account from outside this repository can add hooks or MCP servers
+  later. Those run outside the sandbox.
+- Outgoing traffic has no allowlist, and `enableWeakerNetworkIsolation` stays on. Listing `gh` in
+  `excludedCommands` instead would let it read `~/.ssh` and other credentials.
+- The code of the `cosense` package is not reviewed, and the CLI can read its own credentials.
+- The question before a skill changes does not cover Bash. In auto mode, a shell command can write to
+  the skill directories without a prompt.
+- A fetched skill can talk the AI review into "no problem", and can influence the short descriptions
+  in its findings. Neither replaces reading the diff.
 
 ### Repository-specific agent overrides
 
