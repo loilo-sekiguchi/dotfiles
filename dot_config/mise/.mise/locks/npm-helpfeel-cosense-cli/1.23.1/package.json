@@ -1,0 +1,7 @@
+{
+  "name": "mise-npm-install",
+  "private": true,
+  "dependencies": {
+    "@helpfeel/cosense-cli": "1.23.1"
+  }
+}
