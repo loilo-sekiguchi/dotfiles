@@ -15,7 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import upstream
-from inspection import BLOCK, READ, Finding, inspect
+from inspection import BLOCK, Finding, describe_report, inspect
 from propose import propose
 from review import NO_PROBLEM, describe_review, review
 from skill_files import SkillError, changed_paths, digest, read_folder, safe_name, write_folder
@@ -25,7 +25,7 @@ SOURCES = HERE / "sources.json"
 SKILLS = HERE.parent / "dot_agents" / "skills"
 
 SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-SHOWN_PER_CATEGORY = 10
+DEFAULT_BASE = "origin/main"
 STOPPED = 3
 
 
@@ -95,28 +95,6 @@ def inspect_skill(options):
     return STOPPED if any(finding.level == BLOCK for finding in findings) else 0
 
 
-def describe_report(report):
-    changes = report["changes"]
-    lines = [
-        f"skill: {report['skill']}",
-        f"commit: {report['commit']}",
-        "compared with: " + ("nothing" if report["fresh"] else "the current copy"),
-        "files: " + ", ".join(f"{changes.get(k, 0)} {k}" for k in ("added", "changed", "removed")),
-    ]
-    for level, title in ((BLOCK, "stopped"), (READ, "must be read")):
-        findings = [finding for finding in report["findings"] if finding["level"] == level]
-        lines.append(f"{title}: {len(findings)}")
-        for category, count in sorted(Counter(f["category"] for f in findings).items()):
-            lines.append(f"  {category}: {count}")
-            same = [finding for finding in findings if finding["category"] == category]
-            for finding in same[:SHOWN_PER_CATEGORY]:
-                place = f"{finding['file']}:{finding['line']}".removesuffix(":0")
-                lines.append(f"    {place} {finding['note']}".rstrip())
-            if count > SHOWN_PER_CATEGORY:
-                lines.append(f"    and {count - SHOWN_PER_CATEGORY} more")
-    return "\n".join(lines)
-
-
 def review_skill(options):
     report = json.loads((options.work / "report.json").read_text())
     old = read_folder(options.work / "old")
@@ -131,15 +109,15 @@ def review_skill(options):
 
 
 def propose_skills(options):
-    command = propose(
-        options.work,
-        options.base,
-        options.push_remote,
-        options.reason,
-        options.signature,
-        describe_report,
+    print(
+        propose(
+            options.work,
+            options.base or DEFAULT_BASE,
+            options.push_remote,
+            options.reason,
+            options.signature,
+        )
     )
-    print(command)
     return 0
 
 
@@ -183,7 +161,7 @@ def read_options():
 
     command = commands.add_parser("propose")
     command.add_argument("work", type=Path, nargs="+")
-    command.add_argument("--base", default="origin/main")
+    command.add_argument("--base", default="")
     command.add_argument("--push-remote", default="")
     command.add_argument("--reason", default="")
     command.add_argument("--signature", default="")

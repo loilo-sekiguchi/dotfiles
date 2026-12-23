@@ -68,7 +68,7 @@ skills/review:
 
 # Set REASON to propose a skill that was stopped or not passed by the review.
 skills/propose:
-	@$(THIRD_PARTY_SKILLS) propose $$INPUT_WORK --base="$${INPUT_BASE:-origin/main}" \
+	@$(THIRD_PARTY_SKILLS) propose $$INPUT_WORK --base="$$INPUT_BASE" \
 		--push-remote="$$INPUT_PUSH_REMOTE" --reason="$$INPUT_REASON" \
 		--signature="$$INPUT_SIGNATURE"
 
@@ -83,7 +83,7 @@ skills/test:
 
 # Kept apart from skills/test because it calls Claude with the current login.
 skills/test-reviewer:
-	@python3 -B $(DIR)third-party-skills/check_reviewer.py
+	@python3 -B $(THIRD_PARTY_SKILLS_DIR)/check_reviewer.py
 
 VSCODE_CONFIG_DIR=${HOME}/Library/Application\ Support/Code/User
 VSCODE_CONFIG_FILES=settings.json keybindings.json snippets

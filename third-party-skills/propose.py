@@ -12,10 +12,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from inspection import BLOCK
+from inspection import BLOCK, describe_report
 from review import NO_PROBLEM, describe_review
 from skill_files import SkillError, digest, read_folder, write_folder
-from upstream import read_commit
+from upstream import GITHUB_NAME, read_commit
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 
@@ -55,7 +55,7 @@ def replace_skill(clone, report, files):
     return before
 
 
-def describe_change(report, review, before, describe_report):
+def describe_change(report, review, before):
     link = ""
     if before and before["commit"] != report["commit"]:
         base = before["repository"].removesuffix(".git")
@@ -67,13 +67,13 @@ def describe_change(report, review, before, describe_report):
 
 
 def find_owner(url):
-    match = re.search(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url)
+    match = re.search(r"github\.com[:/]" + GITHUB_NAME + "$", url)
     if not match:
         raise SkillError("the remote is not on github.com")
     return match[1], match[2]
 
 
-def propose(works, base, push_remote, reason, signature, describe_report):
+def propose(works, base, push_remote, reason, signature):
     """Push the branch and return the command that opens the pull request."""
     changes = []
     problems = []
@@ -106,7 +106,7 @@ def propose(works, base, push_remote, reason, signature, describe_report):
     sections = []
     for report, review, files in changes:
         before = replace_skill(clone, report, files)
-        sections.append(describe_change(report, review, before, describe_report))
+        sections.append(describe_change(report, review, before))
     if reason:
         sections.append(f"## Reason for the exception\n\n{', '.join(problems)}\n\n{reason}\n")
     if signature:
@@ -130,7 +130,8 @@ def propose(works, base, push_remote, reason, signature, describe_report):
     body.write_text("\n".join(sections))
     owner, name = find_owner(url)
     head, _ = find_owner(push_url)
-    return (
-        f"pbcopy < {shlex.quote(str(body))} && gh pr create -R {owner}/{name}"
-        f" --base {base_branch} --head {head}:{branch} --web --title {shlex.quote(title)}"
-    )
+    command = [
+        "gh", "pr", "create", "-R", f"{owner}/{name}", "--base", base_branch,
+        "--head", f"{head}:{branch}", "--web", "--title", title,
+    ]  # fmt: skip
+    return f"pbcopy < {shlex.quote(str(body))} && {shlex.join(command)}"

@@ -55,9 +55,13 @@ class ProposeTest(unittest.TestCase):
         report = SOURCE | {
             "skill": "sample",
             "commit": COMMIT,
+            "fresh": False,
             "current_digest": digest(read_folder(self.skill)),
             "new_digest": digest(NEW),
-            "findings": [{"level": level, "category": "script"}],
+            "changes": {"changed": 1, "removed": 1},
+            "findings": [
+                {"level": level, "category": "script", "file": "SKILL.md", "line": 0, "note": ""}
+            ],
         }
         review = {
             "status": status, "reason": "", "model": "", "findings": [],
@@ -68,7 +72,7 @@ class ProposeTest(unittest.TestCase):
         return work
 
     def propose(self, work, reason=""):
-        return propose.propose([work], "origin/main", "", reason, "", lambda report: "summary")
+        return propose.propose([work], "origin/main", "", reason, "")
 
     def test_pushes_a_branch_and_leaves_the_running_checkout_alone(self):
         before = self.git(self.running, "rev-parse", "HEAD")

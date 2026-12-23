@@ -26,7 +26,8 @@ MAX_ACTIVITY_PAGES = 10
 COMMAND_TIMEOUT = 120
 
 COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
-GITHUB_PATTERN = re.compile(r"https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?")
+GITHUB_NAME = r"([\w.-]+)/([\w.-]+?)(?:\.git)?/?"
+GITHUB_PATTERN = re.compile(r"https://github\.com/" + GITHUB_NAME)
 
 
 def run_git(arguments, protocols=("https",)):
@@ -73,7 +74,7 @@ def fetch_skill(repository, path, commit, protocols=("https",)):
     """
     check_commit(commit)
     with tempfile.TemporaryDirectory(prefix="skill-fetch-") as directory:
-        run_git(["init", "--quiet", "--bare", directory], protocols)
+        run_git(["init", "--quiet", "--bare", directory])
         run_git(
             ["-C", directory, "fetch", "--quiet", "--depth=1", "--no-tags", "--", repository, commit],
             protocols,

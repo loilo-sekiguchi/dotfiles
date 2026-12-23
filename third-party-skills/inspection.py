@@ -3,13 +3,14 @@
 import posixpath
 import re
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 
 from skill_files import EXECUTABLE, SYMLINK, changed_paths, path_prefixes, safe_name
 
 BLOCK = "block"
 READ = "read"
+SHOWN_PER_CATEGORY = 10
 
 
 @dataclass(frozen=True)
@@ -317,3 +318,28 @@ def check_frontmatter(path, old_text, text):
         for key in sorted(old_keys.keys() | new_keys.keys())
         if old_keys.get(key) != new_keys.get(key)
     ]
+
+
+def describe_report(report):
+    """Summarize a report. Every line is safe to show to an agent."""
+    changes = report["changes"]
+    lines = [
+        f"skill: {report['skill']}",
+        f"commit: {report['commit']}",
+        "compared with: " + ("nothing" if report["fresh"] else "the current copy"),
+        "files: " + ", ".join(f"{changes.get(k, 0)} {k}" for k in ("added", "changed", "removed")),
+    ]
+    for level, title in ((BLOCK, "stopped"), (READ, "must be read")):
+        categories = defaultdict(list)
+        for finding in report["findings"]:
+            if finding["level"] == level:
+                categories[finding["category"]].append(finding)
+        lines.append(f"{title}: {sum(len(same) for same in categories.values())}")
+        for category, same in sorted(categories.items()):
+            lines.append(f"  {category}: {len(same)}")
+            for finding in same[:SHOWN_PER_CATEGORY]:
+                place = f"{finding['file']}:{finding['line']}".removesuffix(":0")
+                lines.append(f"    {place} {finding['note']}".rstrip())
+            if len(same) > SHOWN_PER_CATEGORY:
+                lines.append(f"    and {len(same) - SHOWN_PER_CATEGORY} more")
+    return "\n".join(lines)

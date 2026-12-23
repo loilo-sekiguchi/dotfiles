@@ -14,6 +14,7 @@ FINDING = {
     "line": 1,
     "description": "外部にデータを送る。",
 }
+PASSED = {"verdict": "no_problem", "findings": []}
 
 
 def output(answer, tools=("StructuredOutput",), servers=(), **result):
@@ -41,7 +42,7 @@ def run(stdout=b"", returncode=0, new=NEW, **options):
 
 class AnswerTest(unittest.TestCase):
     def test_pass(self):
-        result, _ = run(output({"verdict": "no_problem", "findings": []}))
+        result, _ = run(output(PASSED))
         self.assertEqual(result["status"], review.NO_PROBLEM)
         self.assertEqual(result["model"], "claude-test")
 
@@ -88,26 +89,24 @@ class UnreviewedTest(unittest.TestCase):
                 self.assert_unreviewed(output(answer))
 
     def test_wrong_output(self):
-        passed = {"verdict": "no_problem", "findings": []}
         for stdout in (
             b"",
             b"no_problem",
             b"[]",
             b"{}",
-            json.dumps({"structured_output": passed}).encode(),
-            output(passed, is_error=True),
-            output(passed, subtype="error_max_turns"),
+            json.dumps({"structured_output": PASSED}).encode(),
+            output(PASSED, is_error=True),
+            output(PASSED, subtype="error_max_turns"),
         ):
             with self.subTest(stdout=stdout):
                 self.assert_unreviewed(stdout)
 
     def test_reviewer_with_tools(self):
-        passed = {"verdict": "no_problem", "findings": []}
-        self.assert_unreviewed(output(passed, tools=("StructuredOutput", "Bash")))
-        self.assert_unreviewed(output(passed, servers=({"name": "x"},)))
+        self.assert_unreviewed(output(PASSED, tools=("StructuredOutput", "Bash")))
+        self.assert_unreviewed(output(PASSED, servers=({"name": "x"},)))
 
     def test_failed_process(self):
-        self.assert_unreviewed(output({"verdict": "no_problem", "findings": []}), 1)
+        self.assert_unreviewed(output(PASSED), 1)
         self.assert_unreviewed(side_effect=subprocess.TimeoutExpired("claude", 1))
         self.assert_unreviewed(side_effect=FileNotFoundError())
 
