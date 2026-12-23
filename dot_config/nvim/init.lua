@@ -81,48 +81,81 @@ end)
 
 -- LSP
 
--- A command on PATH may still fail in this directory: mise and rustup leave stand-in commands there
--- for tools that are not set up. Starting one shows a warning, so try a harmless call first.
-local function start_if_usable(cmd, check_args)
-  local usable = {}
-  return function(dispatchers, config)
-    local key = config.root_dir or ''
-    if usable[key] == nil then
-      usable[key] = vim.fn.executable(cmd[1]) == 1
-        and vim.system({ cmd[1], unpack(check_args) }, { cwd = config.root_dir }):wait(5000).code == 0
-    end
-    if usable[key] then
-      return vim.lsp.rpc.start(cmd, dispatchers, { cwd = config.root_dir })
+-- A dependency opened by a jump must not get its own server: that server would follow the versions
+-- the dependency asks for, not the ones the project uses. Another module of the same repository
+-- does need its own, because the first server cannot resolve the imports of that module.
+local function find_shared_client(name, bufnr)
+  local path = vim.api.nvim_buf_get_name(bufnr)
+  local jumped_from = vim.fn.bufnr('#')
+  local clients = vim.lsp.get_clients({ name = name, bufnr = jumped_from })
+  vim.list_extend(clients, vim.lsp.get_clients({ name = name }))
+
+  for _, client in ipairs(clients) do
+    local root = client.root_dir
+    if root then
+      local repository = vim.fs.root(root, '.git')
+      local is_other_module = repository and vim.fs.relpath(repository, path) and not vim.fs.relpath(root, path)
+      if not is_other_module then
+        return client
+      end
     end
   end
 end
 
--- By default, a dependency opened by a jump gets its own server. That server follows the versions
--- the dependency asks for, not the ones the project uses.
--- A server without a root is not shared with a project: it cannot resolve the project's imports.
-vim.lsp.config('*', {
-  reuse_client = function(client, config)
-    return client.name == config.name and not client:is_stopped()
-      and (client.root_dir ~= nil or config.root_dir == nil)
-  end,
-})
+-- A command on PATH may still fail in this directory: mise and rustup leave stand-in commands there
+-- for tools that are not set up. Starting one shows a warning, so try a harmless call first.
+local function root_dir(name, markers, check_cmd)
+  local checks = {}
+  return function(bufnr, on_dir)
+    local client = find_shared_client(name, bufnr)
+    if client then
+      on_dir(client.root_dir)
+      return
+    end
+
+    local root = vim.fs.root(bufnr, markers)
+    local key = root or ''
+    local check = checks[key]
+    if not check then
+      check = { waiting = {} }
+      checks[key] = check
+      vim.system(check_cmd, { cwd = root }, vim.schedule_wrap(function(result)
+        check.usable = result.code == 0
+        for _, resume in ipairs(check.waiting) do
+          resume()
+        end
+      end))
+    end
+
+    local function start()
+      if check.usable then
+        on_dir(root)
+      end
+    end
+    if check.usable == nil then
+      table.insert(check.waiting, start)
+    else
+      start()
+    end
+  end
+end
 
 vim.lsp.config('gopls', {
-  cmd = start_if_usable({ 'gopls' }, { 'version' }),
+  cmd = { 'gopls' },
   filetypes = { 'go', 'gomod', 'gowork' },
-  root_markers = { 'go.work', 'go.mod', '.git' },
+  root_dir = root_dir('gopls', { 'go.work', 'go.mod', '.git' }, { 'gopls', 'version' }),
 })
 
 vim.lsp.config('rust_analyzer', {
-  cmd = start_if_usable({ 'rust-analyzer' }, { '--version' }),
+  cmd = { 'rust-analyzer' },
   filetypes = { 'rust' },
-  root_markers = { 'Cargo.lock', 'Cargo.toml', '.git' },
+  root_dir = root_dir('rust_analyzer', { 'Cargo.lock', 'Cargo.toml', '.git' }, { 'rust-analyzer', '--version' }),
 })
 
 vim.lsp.config('ruby_lsp', {
-  cmd = start_if_usable({ 'ruby-lsp' }, { '--version' }),
+  cmd = { 'ruby-lsp' },
   filetypes = { 'ruby', 'eruby' },
-  root_markers = { 'Gemfile', '.git' },
+  root_dir = root_dir('ruby_lsp', { 'Gemfile', '.git' }, { 'ruby-lsp', '--version' }),
 })
 
 -- The server shows an error when it finds no tsserver.js. TypeScript 7 has none.
@@ -132,23 +165,28 @@ local function has_tsserver(root)
     or vim.fs.root(root or vim.fn.getcwd(), 'node_modules/typescript/lib/tsserver.js')
 end
 
+local typescript_root_dir = root_dir('typescript_language_server', {
+  { 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb' },
+  'package.json',
+  '.git',
+}, { 'typescript-language-server', '--version' })
+
 -- Not the server built into TypeScript 7 (`tsc --lsp`): it cannot follow imports
 -- through `baseUrl`, which older projects use and TypeScript 7 removed.
-local start_typescript = start_if_usable({ 'typescript-language-server', '--stdio' }, { '--version' })
 vim.lsp.config('typescript_language_server', {
-  cmd = function(dispatchers, config)
-    return has_tsserver(config.root_dir) and start_typescript(dispatchers, config) or nil
-  end,
+  cmd = { 'typescript-language-server', '--stdio' },
   filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact' },
   init_options = {
     disableAutomaticTypingAcquisition = true,
     tsserver = { fallbackPath = 'tsserver' },
   },
-  root_markers = {
-    { 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb' },
-    'package.json',
-    '.git',
-  },
+  root_dir = function(bufnr, on_dir)
+    typescript_root_dir(bufnr, function(root)
+      if has_tsserver(root) then
+        on_dir(root)
+      end
+    end)
+  end,
 })
 
 vim.lsp.enable({ 'gopls', 'rust_analyzer', 'ruby_lsp', 'typescript_language_server' })
