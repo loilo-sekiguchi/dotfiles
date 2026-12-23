@@ -6,10 +6,10 @@ vim.o.smartindent = true
 vim.o.tabstop = 2
 
 vim.o.fileencodings = 'utf-8,iso-2022-jp,euc-jp,sjis'
-vim.o.helplang = 'ja,en'
 vim.o.hidden = true
 vim.o.ignorecase = true
 vim.o.list = true
+vim.o.modeline = false
 vim.o.smartcase = true
 vim.o.splitright = true
 vim.o.swapfile = false
@@ -44,175 +44,120 @@ end
 -- https://stackoverflow.com/questions/630884/opening-vim-help-in-a-vertical-split-window
 vim.cmd('autocmd FileType help wincmd L')
 
--- Bootstrap lazy.nvim
-local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
-if not vim.uv.fs_stat(lazypath) then
-  vim.fn.system({
-    "git",
-    "clone",
-    "--filter=blob:none",
-    "https://github.com/folke/lazy.nvim.git",
-    "--branch=stable", -- latest stable release
-    lazypath,
-  })
+-- GitHub
+local function gh_browse(options, on_success)
+  local path = vim.fn.resolve(vim.api.nvim_buf_get_name(0))
+  if vim.fn.filereadable(path) == 0 then
+    vim.notify('No file to show on GitHub', vim.log.levels.ERROR)
+    return
+  end
+
+  local first, last = vim.fn.line('v'), vim.fn.line('.')
+  if first > last then
+    first, last = last, first
+  end
+
+  -- gh reads the path relative to its working directory, and --commit without a value means HEAD.
+  local target = ('%s:%d-%d'):format(vim.fs.basename(path), first, last)
+  local cmd = vim.list_extend({ 'gh', 'browse', '--commit' }, options)
+  vim.list_extend(cmd, { '--', target })
+  vim.system(cmd, { cwd = vim.fs.dirname(path), text = true }, vim.schedule_wrap(function(result)
+    if result.code ~= 0 then
+      vim.notify(vim.trim(result.stderr), vim.log.levels.ERROR)
+    elseif on_success then
+      on_success(vim.trim(result.stdout))
+    end
+  end))
 end
-vim.opt.rtp:prepend(lazypath)
 
--- Setup lazy.nvim
-require("lazy").setup({
-  -- Japanese documentation
-  { "vim-jp/vimdoc-ja" },
+map({ 'n', 'x' }, '<leader>gh', function() gh_browse({}) end)
+map({ 'n', 'x' }, '<leader>gb', function() gh_browse({ '--blame' }) end)
+map({ 'n', 'x' }, '<leader>gy', function()
+  gh_browse({ '--no-browser' }, function(url)
+    vim.fn.setreg('+', url)
+    vim.notify('Copied ' .. url)
+  end)
+end)
 
-  -- Theme
-  {
-    "ayu-theme/ayu-vim",
-    config = function()
-      vim.g.ayucolor = 'dark'
-      vim.cmd.colorscheme('ayu')
-    end,
-  },
+-- LSP
 
-  -- Status line
-  {
-    "nvim-lualine/lualine.nvim",
-    config = function()
-      require('lualine').setup {
-        options = {
-          icons_enabled = false,
-          theme = 'auto',
-          component_separators = {'', ''},
-          section_separators = {'', ''},
-          disabled_filetypes = {}
-        },
-        sections = {
-          lualine_a = {'mode'},
-          lualine_b = {'branch'},
-          lualine_c = {
-            {
-              'filename',
-              path = 1,
-            }
-          },
-          lualine_x = {'encoding', 'fileformat', 'filetype'},
-          lualine_y = {'progress'},
-          lualine_z = {'location'}
-        },
-        inactive_sections = {
-          lualine_a = {},
-          lualine_b = {},
-          lualine_c = {{'filename', path = 1}},
-          lualine_x = {'location'},
-          lualine_y = {},
-          lualine_z = {}
-        },
-        tabline = {},
-        extensions = {}
-      }
-    end,
-  },
+-- A server started inside a dependency follows the versions that the dependency asks for,
+-- not the ones the project uses. So a dependency opened by a jump stays with the project's server.
+local function find_root(bufnr, server, markers, dependency_dirs)
+  local path = vim.api.nvim_buf_get_name(bufnr)
+  for _, dir in ipairs(dependency_dirs) do
+    if path:find(dir, 1, true) then
+      local client = vim.lsp.get_clients({ name = server })[1]
+      if client then
+        return client.root_dir
+      end
+    end
+  end
+  return vim.fs.root(bufnr, markers)
+end
 
-  -- Testing
-  {
-    "vim-test/vim-test",
-    dependencies = { "kassio/neoterm" },
-    config = function()
-      vim.g.neoterm_default_mod = 'vert botright'
-      vim.g.neoterm_keep_term_open = 0
-      vim.g.neoterm_autoscroll = 1
-      vim.g['test#strategy'] = 'neoterm'
-
-      map('n', '<leader>tn', "<cmd>update<cr><cmd>exec v:count.'Tclear'<cr><cmd>TestNearest<CR>", { silent = true })
-      map('n', '<leader>tf', "<cmd>update<cr><cmd>exec v:count.'Tclear'<cr><cmd>TestFile<CR>", { silent = true })
-    end,
-  },
-  -- File explorer
-  {
-    "lambdalisue/fern.vim",
-    config = function()
-      vim.g['fern#default_hidden'] = 1
-
-      map('n', '<leader>ef', '<cmd>Fern . -toggle -reveal=% -drawer<cr>')
-      map('n', '<leader>eo', '<cmd>Fern . -toggle -reveal=. -drawer<cr>')
-    end,
-  },
-
-  -- Fuzzy finder
-  {
-    "nvim-telescope/telescope.nvim",
-    dependencies = { "nvim-lua/plenary.nvim" },
-    config = function()
-      require('telescope').setup{
-        extensions = {
-          fzf = {
-            fuzzy = true,
-            override_generic_sorter = false,
-            override_file_sorter = true,
-            case_mode = "smart_case",
-          }
-        }
-      }
-
-      map('n', '<leader>p', '<cmd>Telescope find_files hidden=true theme=get_dropdown<cr>')
-      map('n', '<leader>gr', '<cmd>Telescope live_grep theme=get_dropdown<cr>')
-      map('n', '<leader>b', '<cmd>Telescope buffers theme=get_dropdown<cr>')
-      map('n', '<leader>h', '<cmd>Telescope oldfiles theme=get_dropdown<cr>')
-      map('n', '<leader>gb', '<cmd>Telescope git_branches theme=get_dropdown<cr>')
-    end,
-  },
-  {
-    "nvim-telescope/telescope-fzf-native.nvim",
-    dependencies = { "nvim-telescope/telescope.nvim" },
-    build = "make",
-    config = function()
-      require('telescope').load_extension('fzf')
-    end,
-  },
-
-  -- Utility plugins
-  { "vim-scripts/sudo.vim" },
-  { "travisjeffery/vim-auto-mkdir" },
-  { "vim-scripts/YankRing.vim" },
-  { "nathanaelkane/vim-indent-guides" },
-
-  -- Git integration
-  { "tpope/vim-fugitive" },
-  {
-    "tpope/vim-rhubarb",
-    config = function()
-      map('', '<leader>gh', '<Esc>:0GBrowse<CR>')
-    end,
-  },
-
-  -- AI assistance
-  { "github/copilot.vim" },
-
-  -- LSP and completion
-  { "neovim/nvim-lspconfig" },
-  { "williamboman/mason.nvim" },
-  { "williamboman/mason-lspconfig.nvim" },
-  { "hrsh7th/nvim-cmp" },
-  { "hrsh7th/cmp-nvim-lsp" },
-  { "hrsh7th/vim-vsnip" },
-  { "hrsh7th/cmp-path" },
-  { "hrsh7th/cmp-buffer" },
-  { "hrsh7th/cmp-cmdline" },
+vim.lsp.config('gopls', {
+  cmd = { 'gopls' },
+  filetypes = { 'go', 'gomod', 'gowork' },
+  root_dir = function(bufnr, on_dir)
+    on_dir(find_root(bufnr, 'gopls', { 'go.work', 'go.mod', '.git' }, { '/pkg/mod/' }))
+  end,
 })
 
--- https://zenn.dev/botamotch/articles/21073d78bc68bf
--- 1. LSP Sever management
-require('mason').setup()
-require('mason-lspconfig').setup({
-  ensure_installed = {}, -- Install servers automatically if needed
+vim.lsp.config('rust_analyzer', {
+  cmd = { 'rust-analyzer' },
+  filetypes = { 'rust' },
+  root_dir = function(bufnr, on_dir)
+    local root = find_root(bufnr, 'rust_analyzer', { 'Cargo.lock', 'Cargo.toml', '.git' },
+      { '/registry/src/', '/git/checkouts/', '/rustlib/src/' })
+    -- Being on PATH is not enough: rustup puts a rust-analyzer there that only fails
+    -- until the component is installed, which would show a warning for every Rust file.
+    vim.system({ 'rust-analyzer', '--version' }, { cwd = root }, function(result)
+      if result.code == 0 then
+        on_dir(root)
+      end
+    end)
+  end,
 })
 
--- Setup LSP servers
-vim.lsp.config('*', {
-  capabilities = require('cmp_nvim_lsp').default_capabilities(),
+vim.lsp.config('ruby_lsp', {
+  cmd = { 'ruby-lsp' },
+  filetypes = { 'ruby', 'eruby' },
+  root_dir = function(bufnr, on_dir)
+    on_dir(find_root(bufnr, 'ruby_lsp', { 'Gemfile', '.git' }, { '/gems/', '/lib/ruby/' }))
+  end,
 })
+
+-- Not the server built into TypeScript 7 (`tsc --lsp`): it cannot follow imports
+-- through `baseUrl`, which older projects use and TypeScript 7 removed.
+vim.lsp.config('typescript_language_server', {
+  cmd = { 'typescript-language-server', '--stdio' },
+  filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact' },
+  init_options = {
+    disableAutomaticTypingAcquisition = true,
+    tsserver = { fallbackPath = 'tsserver' },
+  },
+  root_dir = function(bufnr, on_dir)
+    local lock_files = { 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb' }
+    local root = find_root(bufnr, 'typescript_language_server', { lock_files, 'package.json', '.git' },
+      { '/node_modules/' })
+    -- The server shows an error for every file when it finds no tsserver.js. TypeScript 7 has none.
+    local has_tsserver = vim.fn.executable('tsserver') == 1
+      or vim.fs.root(root or bufnr, 'node_modules/typescript/lib/tsserver.js')
+    if has_tsserver then
+      on_dir(root)
+    end
+  end,
+})
+
+for _, server in ipairs({ 'gopls', 'rust_analyzer', 'ruby_lsp', 'typescript_language_server' }) do
+  if vim.fn.executable(vim.lsp.config[server].cmd[1]) == 1 then
+    vim.lsp.enable(server)
+  end
+end
 
 -- Created once. Creating an augroup clears it, so doing it per attach would drop
 -- the autocmds already registered for other buffers.
-local format_group = vim.api.nvim_create_augroup("Format", { clear = true })
 local highlight_group = vim.api.nvim_create_augroup("LSPDocumentHighlight", { clear = true })
 
 vim.api.nvim_create_autocmd('LspAttach', {
@@ -220,17 +165,10 @@ vim.api.nvim_create_autocmd('LspAttach', {
     local client = vim.lsp.get_client_by_id(args.data.client_id)
     local bufnr = args.buf
 
+    -- The built-in K mapping is not enough: it gives way to the 'keywordprg' that
+    -- the Go and Ruby filetype plugins set.
     if client:supports_method('textDocument/hover') then
       map('n', 'K', vim.lsp.buf.hover, { buffer = bufnr, silent = true })
-    end
-
-    if client:supports_method('textDocument/formatting') then
-      vim.api.nvim_clear_autocmds({ group = format_group, buffer = bufnr })
-      vim.api.nvim_create_autocmd("BufWritePre", {
-        group = format_group,
-        buffer = bufnr,
-        callback = function() vim.lsp.buf.format() end
-      })
     end
 
     if client:supports_method('textDocument/documentHighlight') then
@@ -253,81 +191,11 @@ vim.api.nvim_create_autocmd('LspAttach', {
   end,
 })
 
--- 2. build-in LSP function
--- keyboard shortcut
 map('n', '<leader>K', vim.lsp.buf.hover)
-map('n', '<leader>gf', vim.lsp.buf.format)
 map('n', '<leader>gr', vim.lsp.buf.references)
 map('n', '<leader>gd', vim.lsp.buf.definition)
 map('n', '<C-]>', vim.lsp.buf.definition)
 map('n', '<leader>gD', vim.lsp.buf.declaration)
 map('n', '<leader>gi', vim.lsp.buf.implementation)
 map('n', '<leader>gt', vim.lsp.buf.type_definition)
-map('n', '<leader>gn', vim.lsp.buf.rename)
-map('n', '<leader>ga', vim.lsp.buf.code_action)
-map('n', '<leader>ge', vim.diagnostic.open_float)
-map('n', '<leader>g]', function() vim.diagnostic.jump({ count = 1 }) end)
-map('n', '<leader>g[', function() vim.diagnostic.jump({ count = -1 }) end)
--- Diagnostic display config
 vim.diagnostic.config({ virtual_text = false })
-
--- 3. completion (hrsh7th/nvim-cmp)
-local cmp = require("cmp")
-cmp.setup({
-  snippet = {
-    expand = function(args)
-      vim.fn["vsnip#anonymous"](args.body)
-    end,
-  },
-  sources = {
-    { name = "nvim_lsp" },
-    { name = "buffer" },
-    { name = "path" },
-  },
-  mapping = cmp.mapping.preset.insert({
-    ["<C-p>"] = cmp.mapping.select_prev_item(),
-    ["<C-n>"] = cmp.mapping.select_next_item(),
-    ['<C-l>'] = cmp.mapping.complete(),
-    ['<C-e>'] = cmp.mapping.abort(),
-    ["<CR>"] = cmp.mapping.confirm { select = true },
-  }),
-  experimental = {
-    ghost_text = true,
-  },
-})
-cmp.setup.cmdline('/', {
-  mapping = cmp.mapping.preset.cmdline(),
-  sources = {
-    { name = 'buffer' }
-  }
-})
-cmp.setup.cmdline(":", {
-  mapping = cmp.mapping.preset.cmdline(),
-  sources = {
-    { name = "path" },
-    { name = "cmdline" },
-  },
-})
-
-vim.lsp.config('lua_ls', {
-  settings = {
-    Lua = {
-      runtime = {
-        version = 'LuaJIT',
-      },
-      diagnostics = {
-        globals = {'vim'},
-      },
-      workspace = {
-        library = vim.api.nvim_get_runtime_file("", true),
-        checkThirdParty = false,
-      },
-      telemetry = {
-        enable = false,
-      },
-    },
-  },
-})
-vim.lsp.enable('lua_ls')
-
--- 4. my own
