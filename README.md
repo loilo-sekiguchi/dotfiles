@@ -22,9 +22,11 @@ directory an agent scans for user-level skills:
 $ make link
 ```
 
-- `~/.agents/skills` : the directory itself, since Codex reads that path and the
-  [`skills`](https://github.com/vercel-labs/skills) CLI writes into it
+- `~/.agents/skills` : one link to the whole directory, which Codex reads
 - `~/.claude/skills/<skill>` : one link per skill, the only user-level location Claude Code reads
+
+`make link` stops when a real directory is in the way, because linking over it would leave the old
+copy in use. Move that directory away and run it again.
 
 ### Third-party skills
 

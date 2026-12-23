@@ -4,14 +4,24 @@ DIR=$(dir $(realpath $(firstword $(MAKEFILE_LIST))))
 
 AGENT_SKILLS=$(DIR)dot_agents/skills
 
-# ~/.agents/skills is linked as a whole directory, so that the skills CLI writes
-# into this repository. Claude Code reads no shared location and needs one link
-# per skill instead.
+# Claude Code reads no shared location, so it needs one link per skill. "ln -sfn"
+# alone is not enough: when the destination is a real directory, it creates the
+# link inside that directory and the old copy stays in use.
 link:
 	chezmoi apply --mode symlink
 	@mkdir -p $(HOME)/.agents $(HOME)/.claude/skills
-	@ln -sfn $(AGENT_SKILLS) $(HOME)/.agents/skills
-	@ln -sfn $(wildcard $(AGENT_SKILLS)/*) $(HOME)/.claude/skills/
+	@set -e; \
+	link_directory() { \
+		if [ -e "$$2" ] && [ ! -L "$$2" ]; then \
+			echo "$$2 is not a symlink. Move it away, then run make link again." >&2; \
+			return 1; \
+		fi; \
+		ln -sfn "$$1" "$$2"; \
+	}; \
+	link_directory $(AGENT_SKILLS) $(HOME)/.agents/skills; \
+	for skill in $(wildcard $(AGENT_SKILLS)/*); do \
+		link_directory $$skill $(HOME)/.claude/skills/$${skill##*/}; \
+	done
 
 GH_EXTENSIONS=$(wildcard $(DIR)gh-extensions/gh-*)
 
