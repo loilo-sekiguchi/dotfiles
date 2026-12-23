@@ -49,14 +49,14 @@ class ProposeTest(unittest.TestCase):
         )
         return result.stdout
 
-    def work(self, level="read", status="no_problem"):
-        work = self.folder / "work"
+    def work(self, level="read", status="no_problem", skill="sample"):
+        work = self.folder / f"work-{skill}"
         write_folder(NEW, work / "new")
         report = SOURCE | {
-            "skill": "sample",
+            "skill": skill,
             "commit": COMMIT,
             "fresh": False,
-            "current_digest": digest(read_folder(self.skill)),
+            "current_digest": digest(read_folder(self.skill.parent / skill)),
             "new_digest": digest(NEW),
             "changes": {"changed": 1, "removed": 1},
             "findings": [
@@ -71,8 +71,8 @@ class ProposeTest(unittest.TestCase):
         (work / "review.json").write_text(json.dumps(review))
         return work
 
-    def propose(self, work, reason=""):
-        return propose.propose([work], "origin/main", "", reason, "")
+    def propose(self, *works, reason=""):
+        return propose.propose(works, "origin/main", "", reason, "")
 
     def test_pushes_a_branch_and_leaves_the_running_checkout_alone(self):
         before = self.git(self.running, "rev-parse", "HEAD")
@@ -101,6 +101,30 @@ class ProposeTest(unittest.TestCase):
         self.assertEqual(self.git(self.running, "rev-parse", "HEAD"), before)
         self.assertNotIn(branch, self.git(self.running, "branch", "--all"))
 
+    def test_several_skills_share_one_branch_and_pull_request(self):
+        works = [self.work(), self.work(skill="other")]
+        command = self.propose(*works)
+        branch = "chore/skills-sample-other-aaaaaaa"
+        self.assertIn(f"--head owner:{branch} ", command)
+        self.assertIn(str(works[0] / "pull-request.md"), command)
+
+        remote = self.folder / "remote"
+        self.assertEqual(self.git(remote, "rev-list", "--count", f"main..{branch}"), "1\n")
+        for skill in ("sample", "other"):
+            files = self.git(remote, "ls-tree", "-r", "--name-only", f"{branch}:dot_agents/skills/{skill}")
+            self.assertEqual(files, "SKILL.md\n")
+        sources = json.loads(self.git(remote, "show", f"{branch}:third-party-skills/sources.json"))
+        self.assertEqual(sources, dict.fromkeys(("sample", "other"), SOURCE | {"commit": COMMIT}))
+        body = (works[0] / "pull-request.md").read_text()
+        self.assertIn("## sample\n", body)
+        self.assertIn("## other\n", body)
+
+    def test_one_stopped_skill_holds_back_all_of_them(self):
+        works = [self.work(), self.work("block", skill="other")]
+        with self.assertRaisesRegex(SkillError, "REASON for: other: script"):
+            self.propose(*works)
+        self.assertNotIn("chore/", self.git(self.folder / "remote", "branch"))
+
     def test_stopped_or_unreviewed_skill_needs_a_reason(self):
         for level, status in (("block", "no_problem"), ("read", "problem"), ("read", "unreviewed")):
             with self.subTest(level=level, status=status):
@@ -110,7 +134,7 @@ class ProposeTest(unittest.TestCase):
 
     def test_reason_is_written_in_the_pull_request(self):
         work = self.work("block")
-        self.propose(work, "The long text is a test value.")
+        self.propose(work, reason="The long text is a test value.")
         self.assertIn("The long text is a test value.", (work / "pull-request.md").read_text())
 
     def test_files_changed_after_the_review_are_refused(self):
@@ -149,6 +173,31 @@ class ProposeTest(unittest.TestCase):
         ):
             self.propose(self.work())
         self.assertNotIn("chore/", self.git(self.folder / "remote", "branch"))
+
+    def test_output_of_a_failed_hook_is_not_shown(self):
+        hook = self.folder / "hooks" / "pre-commit"
+        hook.parent.mkdir()
+        hook.write_text("#!/bin/sh\necho text of the skill\necho text of the skill >&2\nexit 1\n")
+        hook.chmod(0o755)
+        config = self.folder / "gitconfig"
+        config.write_text(f"[core]\n\thooksPath = {hook.parent}\n")
+        with (
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)}),
+            mock.patch.object(tempfile, "tempdir", str(self.folder)),
+            self.assertRaisesRegex(SkillError, "git commit failed") as raised,
+        ):
+            self.propose(self.work())
+        self.assertNotIn("text of the skill", str(raised.exception))
+        (details,) = self.folder.glob("skill-git-error-*.txt")
+        self.assertEqual(details.read_text(), "text of the skill\n" * 2)
+
+    def test_git_that_hangs_is_stopped(self):
+        hang = subprocess.TimeoutExpired("git", 1)
+        with (
+            mock.patch.object(subprocess, "run", side_effect=hang),
+            self.assertRaisesRegex(SkillError, "in time"),
+        ):
+            propose.git(self.running, "status")
 
     def test_missing_review_is_refused(self):
         work = self.work()

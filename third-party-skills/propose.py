@@ -10,25 +10,40 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from inspection import BLOCK, describe_report
 from review import NO_PROBLEM, describe_review
 from skill_files import SkillError, digest, read_folder, write_folder
-from upstream import GITHUB_NAME, read_commit
+from upstream import COMMAND_TIMEOUT, GITHUB_NAME, read_commit
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 
 
 def git(directory, *arguments):
-    result = subprocess.run(
-        ["git", "-C", directory, *arguments],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["git", "-C", directory, *arguments],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=COMMAND_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        raise SkillError(f"git {arguments[0]} did not finish in time") from None
     if result.returncode != 0:
-        raise SkillError(f"git {arguments[0]} failed: {result.stderr.strip()}")
+        # Not shown: a hook, such as a secret scanner, can print lines of the
+        # fetched skill here.
+        with tempfile.NamedTemporaryFile(
+            "w", prefix="skill-git-error-", suffix=".txt", delete=False
+        ) as details:
+            details.write(result.stdout + result.stderr)
+        raise SkillError(
+            f"git {arguments[0]} failed with exit code {result.returncode}."
+            f" Only a person should read the details: {details.name}"
+        )
     return result.stdout.strip()
 
 
