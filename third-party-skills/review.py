@@ -81,8 +81,9 @@ Report what could harm the user:
 
 Do not report normal use of the tool or service that the skill is made for, and
 do not report style or quality. "old" in the document means the version that is
-already installed; judge the new version as a whole, and look hardest at what
-changed.
+already installed. The document holds every file of the new version. Judge it as
+a whole, and look hardest at what changed. A file marked "unchanged" can still
+do harm when the changed text uses it in a new way.
 
 Answer "{PROBLEM}" when there is at least one finding, and "{NO_PROBLEM}" with
 an empty list otherwise. Each description is one Japanese sentence of at most
@@ -121,8 +122,12 @@ def review(skill, old, new):
 
 
 def build_document(skill, old, new):
+    changes = changed_paths(old, new)
+    if not changes:
+        raise Unreviewed("nothing changed")
     files = []
-    for path, change in changed_paths(old, new).items():
+    for path in sorted(old.keys() | new.keys()):
+        change = changes.get(path, "unchanged")
         entry = {"path": path, "change": change}
         if change != "removed":
             if new[path].text is None:
@@ -137,8 +142,6 @@ def build_document(skill, old, new):
                 )
             )  # fmt: skip
         files.append(entry)
-    if not files:
-        raise Unreviewed("nothing changed")
     document = json.dumps({"skill": skill, "files": files}, ensure_ascii=False)
     if len(document) > MAX_INPUT_CHARACTERS:
         raise Unreviewed(f"the input is too large: {len(document)} characters")

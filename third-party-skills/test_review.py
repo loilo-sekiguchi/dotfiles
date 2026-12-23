@@ -125,6 +125,14 @@ class InputTest(unittest.TestCase):
         self.assertEqual(entry["lines"], "1: second\n2: same\n3: ")
         self.assertIn("-first\n+second", entry["diff_from_old"])
 
+    def test_document_has_unchanged_files_too(self):
+        script = {"setup.sh": SkillFile(REGULAR, b"run\n")}
+        document = json.loads(review.build_document("sample", OLD | script, NEW | script))
+        self.assertEqual(
+            document["files"][1],
+            {"path": "setup.sh", "change": "unchanged", "mode": REGULAR, "lines": "1: run\n2: "},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

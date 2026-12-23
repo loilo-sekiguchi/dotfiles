@@ -125,6 +125,34 @@ class ProposeTest(unittest.TestCase):
             self.propose(*works)
         self.assertNotIn("chore/", self.git(self.folder / "remote", "branch"))
 
+    def test_failed_push_can_be_repeated(self):
+        work = self.work()
+        hook = self.folder / "remote" / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        with self.assertRaisesRegex(SkillError, "git push failed"):
+            self.propose(work)
+        hook.unlink()
+        self.assertIn("gh pr create", self.propose(work))
+
+    def test_second_proposal_does_not_replace_the_first(self):
+        work = self.work()
+        self.propose(work)
+        first = self.git(self.folder / "remote", "rev-parse", "chore/skills-sample-aaaaaaa")
+        self.assertIn("owner:chore/skills-sample-aaaaaaa-2 ", self.propose(work))
+        self.assertIn("owner:chore/skills-sample-aaaaaaa-3 ", self.propose(work))
+        again = self.git(self.folder / "remote", "rev-parse", "chore/skills-sample-aaaaaaa")
+        self.assertEqual(again, first)
+
+    def test_unknown_remote_is_refused_before_the_push(self):
+        with (
+            mock.patch.object(propose, "find_owner", side_effect=SkillError("not on github.com")),
+            self.assertRaisesRegex(SkillError, "not on github.com"),
+        ):
+            self.propose(self.work())
+        self.assertNotIn("chore/", self.git(self.folder / "remote", "branch"))
+
     def test_stopped_or_unreviewed_skill_needs_a_reason(self):
         for level, status in (("block", "no_problem"), ("read", "problem"), ("read", "unreviewed")):
             with self.subTest(level=level, status=status):

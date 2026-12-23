@@ -88,6 +88,24 @@ def find_owner(url):
     return match[1], match[2]
 
 
+def choose_branch(push_url, wanted):
+    """Add a number when the branch exists.
+
+    A branch from an earlier try is not replaced: its pull request may have been
+    read already, and must not change under the reader.
+    """
+    taken = {
+        line.split("\t")[1].removeprefix("refs/heads/")
+        for line in git(REPOSITORY, "ls-remote", "--heads", "--", push_url).splitlines()
+    }
+    branch = wanted
+    number = 2
+    while branch in taken:
+        branch = f"{wanted}-{number}"
+        number += 1
+    return branch
+
+
 def propose(works, base, push_remote, reason, signature):
     """Push the branch and return the command that opens the pull request."""
     changes = []
@@ -106,16 +124,23 @@ def propose(works, base, push_remote, reason, signature):
         raise SkillError("a person must give a REASON for: " + ", ".join(problems))
 
     base_remote, _, base_branch = base.partition("/")
-    clone = works[0] / "dotfiles"
     url = git(REPOSITORY, "remote", "get-url", base_remote)
+    push_url = git(REPOSITORY, "remote", "get-url", "--push", push_remote or base_remote)
+    owner, name = find_owner(url)
+    head, _ = find_owner(push_url)
+    names = [report["skill"] for report, _, _ in changes]
+    branch = choose_branch(
+        push_url, f"chore/skills-{'-'.join(names)}-{changes[0][0]['commit'][:7]}"
+    )
+
+    # A new folder each time, so that a failed try can be repeated.
+    clone = Path(tempfile.mkdtemp(prefix="dotfiles-", dir=works[0]))
     git(REPOSITORY, "clone", "--quiet", "--branch", base_branch, "--", url, str(clone))
     # A clone does not inherit the author that is set for this repository only.
     for key in ("user.name", "user.email"):
         value = git(REPOSITORY, "config", "--default", "", "--get", key)
         if value:
             git(clone, "config", key, value)
-    names = [report["skill"] for report, _, _ in changes]
-    branch = f"chore/skills-{'-'.join(names)}-{changes[0][0]['commit'][:7]}"
     git(clone, "switch", "--quiet", "--no-track", "--create", branch)
 
     sections = []
@@ -138,13 +163,10 @@ def propose(works, base, push_remote, reason, signature):
         committed = read_commit(clone, "HEAD", f"dot_agents/skills/{report['skill']}")
         if digest(committed) != report["new_digest"]:
             raise SkillError(f"git stored {report['skill']} differently from the reviewed files")
-    push_url = git(REPOSITORY, "remote", "get-url", "--push", push_remote or base_remote)
     git(clone, "push", "--quiet", push_url, f"HEAD:refs/heads/{branch}")
 
     body = works[0] / "pull-request.md"
     body.write_text("\n".join(sections))
-    owner, name = find_owner(url)
-    head, _ = find_owner(push_url)
     command = [
         "gh", "pr", "create", "-R", f"{owner}/{name}", "--base", base_branch,
         "--head", f"{head}:{branch}", "--web", "--title", title,
