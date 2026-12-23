@@ -1,4 +1,4 @@
-.PHONY: link gh git/ignore mac mise skills/inspect skills/verify skills/outdated skills/test vscode vscode/dump vscode/extensions brew brew/dump
+.PHONY: link gh git/ignore mac mise skills/inspect skills/review skills/propose skills/verify skills/outdated skills/test skills/test-reviewer vscode vscode/dump vscode/extensions brew brew/dump
 
 DIR=$(dir $(realpath $(firstword $(MAKEFILE_LIST))))
 
@@ -58,6 +58,14 @@ skills/inspect:
 	@$(THIRD_PARTY_SKILLS) inspect "$$INPUT_SKILL" --commit="$$INPUT_COMMIT" \
 		--repository="$$INPUT_REPOSITORY" --path="$$INPUT_SKILL_PATH" $${INPUT_FRESH:+--fresh}
 
+skills/review:
+	@$(THIRD_PARTY_SKILLS) review "$(WORK)"
+
+# Set REASON to propose a skill that was stopped or not passed by the review.
+skills/propose:
+	@$(THIRD_PARTY_SKILLS) propose $(WORK) --base="$(or $(BASE),origin/main)" \
+		--push-remote="$(PUSH_REMOTE)" --reason="$(REASON)" --signature="$(SIGNATURE)"
+
 skills/verify:
 	@$(THIRD_PARTY_SKILLS) verify
 
@@ -66,6 +74,10 @@ skills/outdated:
 
 skills/test:
 	@python3 -B -m unittest discover -s $(THIRD_PARTY_SKILLS_DIR)
+
+# Kept apart from skills/test because it calls Claude with the current login.
+skills/test-reviewer:
+	@python3 -B $(DIR)third-party-skills/check_reviewer.py
 
 VSCODE_CONFIG_DIR=${HOME}/Library/Application\ Support/Code/User
 VSCODE_CONFIG_FILES=settings.json keybindings.json snippets

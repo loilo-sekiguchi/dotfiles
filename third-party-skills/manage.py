@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch, inspect and verify the third-party skills in dot_agents/skills.
+"""Fetch, inspect, review and verify the third-party skills in dot_agents/skills.
 
 Everything printed here may be read by an agent that can run tools, so the
 output never contains text from a fetched skill, only filtered names.
@@ -16,6 +16,8 @@ from pathlib import Path
 
 import upstream
 from inspection import BLOCK, READ, Finding, inspect
+from propose import propose
+from review import NO_PROBLEM, describe_review, review
 from skill_files import SkillError, changed_paths, digest, read_folder, safe_name, write_folder
 
 HERE = Path(__file__).resolve().parent
@@ -115,6 +117,32 @@ def describe_report(report):
     return "\n".join(lines)
 
 
+def review_skill(options):
+    report = json.loads((options.work / "report.json").read_text())
+    old = read_folder(options.work / "old")
+    new = read_folder(options.work / "new")
+    if digest(old) != report["old_digest"] or digest(new) != report["new_digest"]:
+        raise SkillError("the files changed since the inspection")
+    result = review(report["skill"], old, new)
+    result["new_digest"] = report["new_digest"]
+    (options.work / "review.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(describe_review(result))
+    return 0 if result["status"] == NO_PROBLEM else STOPPED
+
+
+def propose_skills(options):
+    command = propose(
+        options.work,
+        options.base,
+        options.push_remote,
+        options.reason,
+        options.signature,
+        describe_report,
+    )
+    print(command)
+    return 0
+
+
 def verify(options):
     failed = False
     for name, source in read_sources().items():
@@ -148,6 +176,18 @@ def read_options():
     command.add_argument("--path", default="")
     command.add_argument("--fresh", action="store_true")
     command.set_defaults(run=inspect_skill)
+
+    command = commands.add_parser("review")
+    command.add_argument("work", type=Path)
+    command.set_defaults(run=review_skill)
+
+    command = commands.add_parser("propose")
+    command.add_argument("work", type=Path, nargs="+")
+    command.add_argument("--base", default="origin/main")
+    command.add_argument("--push-remote", default="")
+    command.add_argument("--reason", default="")
+    command.add_argument("--signature", default="")
+    command.set_defaults(run=propose_skills)
 
     commands.add_parser("verify").set_defaults(run=verify)
     commands.add_parser("outdated").set_defaults(run=outdated)

@@ -1,0 +1,125 @@
+"""Commit inspected skills in a temporary clone and push a branch.
+
+The running checkout is never used for this: its working tree is what agents
+read, so checking out the branch there would install the skill before the
+pull request is reviewed.
+"""
+
+import json
+import re
+import shlex
+import shutil
+import subprocess
+from pathlib import Path
+
+from inspection import BLOCK
+from review import NO_PROBLEM, describe_review
+from skill_files import SkillError, digest, read_folder, write_folder
+
+REPOSITORY = Path(__file__).resolve().parent.parent
+
+
+def git(directory, *arguments):
+    result = subprocess.run(
+        ["git", "-C", directory, *arguments],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise SkillError(f"git {arguments[0]} failed: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def find_problems(report, review):
+    """List what a person must justify before this skill can be proposed."""
+    problems = sorted({f["category"] for f in report["findings"] if f["level"] == BLOCK})
+    if review["status"] != NO_PROBLEM:
+        problems.append(f"AI review: {review['status']}")
+    return problems
+
+
+def replace_skill(clone, report, files):
+    skill = clone / "dot_agents" / "skills" / report["skill"]
+    sources_file = clone / "third-party-skills" / "sources.json"
+    sources = json.loads(sources_file.read_text())
+    if digest(read_folder(skill)) != report["current_digest"]:
+        raise SkillError(f"{report['skill']} changed since the inspection: inspect it again")
+    if skill.exists():
+        shutil.rmtree(skill)
+    write_folder(files, skill)
+    before = sources.get(report["skill"])
+    sources[report["skill"]] = {key: report[key] for key in ("repository", "path", "commit")}
+    sources_file.write_text(json.dumps(sources, indent=2) + "\n")
+    return before
+
+
+def describe_change(report, review, before, describe_report):
+    link = ""
+    if before and before["commit"] != report["commit"]:
+        base = before["repository"].removesuffix(".git")
+        link = f"\n[Upstream diff]({base}/compare/{before['commit']}...{report['commit']})\n"
+    return (
+        f"## {report['skill']}\n{link}\n```text\n"
+        f"{describe_report(report)}\n{describe_review(review)}\n```\n"
+    )
+
+
+def find_owner(url):
+    match = re.search(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url)
+    if not match:
+        raise SkillError("the remote is not on github.com")
+    return match[1], match[2]
+
+
+def propose(works, base, push_remote, reason, signature, describe_report):
+    """Push the branch and return the command that opens the pull request."""
+    changes = []
+    problems = []
+    for work in works:
+        report = json.loads((work / "report.json").read_text())
+        if not (work / "review.json").exists():
+            raise SkillError(f"{report['skill']} has no review: run skills/review first")
+        review = json.loads((work / "review.json").read_text())
+        files = read_folder(work / "new")
+        if not digest(files) == report["new_digest"] == review["new_digest"]:
+            raise SkillError(f"{report['skill']} changed since the review")
+        problems += [f"{report['skill']}: {text}" for text in find_problems(report, review)]
+        changes.append((report, review, files))
+    if problems and not reason:
+        raise SkillError("a person must give a REASON for: " + ", ".join(problems))
+
+    base_remote, _, base_branch = base.partition("/")
+    clone = works[0] / "dotfiles"
+    url = git(REPOSITORY, "remote", "get-url", base_remote)
+    git(REPOSITORY, "clone", "--quiet", "--branch", base_branch, "--", url, str(clone))
+    names = [report["skill"] for report, _, _ in changes]
+    branch = f"chore/skills-{'-'.join(names)}-{changes[0][0]['commit'][:7]}"
+    git(clone, "switch", "--quiet", "--no-track", "--create", branch)
+
+    sections = []
+    for report, review, files in changes:
+        before = replace_skill(clone, report, files)
+        sections.append(describe_change(report, review, before, describe_report))
+    if reason:
+        sections.append(f"## Reason for the exception\n\n{', '.join(problems)}\n\n{reason}\n")
+    if signature:
+        sections.append(f"🤖 {signature}\n")
+
+    git(clone, "add", "--all")
+    if not git(clone, "status", "--porcelain"):
+        raise SkillError("nothing changed")
+    title = f"chore(skills): update {' and '.join(names)}"
+    commits = "\n".join(f"{r['skill']}: {r['repository']} {r['commit']}" for r, _, _ in changes)
+    git(clone, "commit", "--quiet", "--message", f"{title}\n\nCopied from upstream unchanged:\n{commits}")
+    push_url = git(REPOSITORY, "remote", "get-url", "--push", push_remote or base_remote)
+    git(clone, "push", "--quiet", push_url, f"HEAD:refs/heads/{branch}")
+
+    body = works[0] / "pull-request.md"
+    body.write_text("\n".join(sections))
+    owner, name = find_owner(url)
+    head, _ = find_owner(push_url)
+    return (
+        f"pbcopy < {shlex.quote(str(body))} && gh pr create -R {owner}/{name}"
+        f" --base {base_branch} --head {head}:{branch} --web --title {shlex.quote(title)}"
+    )
