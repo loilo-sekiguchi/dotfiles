@@ -162,6 +162,13 @@ class WaitTest(unittest.TestCase):
     def test_other_hosts_have_no_push_time(self):
         with self.assertRaises(SkillError):
             upstream.read_waited_commit("https://example.com/owner/repo.git", self.now)
+        with self.assertRaises(SkillError):
+            upstream.has_waited("https://example.com/owner/repo.git", OLD, NEW)
+
+    def test_only_full_commits_are_compared(self):
+        for older, newer in (("main", NEW), (OLD, "main"), ("main", "main")):
+            with self.assertRaises(SkillError):
+                upstream.has_waited(REPOSITORY, older, newer)
 
     def test_only_ancestors_of_the_waited_commit_have_waited(self):
         for status, expected in (

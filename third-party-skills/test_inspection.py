@@ -131,12 +131,12 @@ class MustReadTest(unittest.TestCase):
         ):  # fmt: skip
             self.assert_read("new-address", files(note__md=text))
 
-    def test_name_of_a_file_in_the_skill_is_not_an_address(self):
-        self.assertEqual(found(files(note__md="See SKILL.md.")), set())
+    def test_address_that_is_also_a_file_name_is_still_reported(self):
+        for name in ("payload.md", "evil.com"):
+            new = files(note__md=f"Open {name}.") | {name: SkillFile(REGULAR, b"text")}
+            self.assert_read("file-name-or-address", new)
         for text in ("Open SKILL.md/x", "Open SKILL.md:8080"):
             self.assert_read("new-address", files(note__md=text))
-        named = files(note__md="Open evil.com") | {"evil.com": SkillFile(REGULAR, b"text")}
-        self.assert_read("new-address", named)
 
     def test_download_commands(self):
         for text in (

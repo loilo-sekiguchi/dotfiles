@@ -140,21 +140,14 @@ def read_waited_commit(repository, now=None, read=read_github):
     The commit must still be on the branch. A force push during the wait may be
     the owner's way to withdraw a bad commit.
     """
-    github = GITHUB_PATTERN.fullmatch(repository)
-    if not github:
-        raise SkillError("push times are only available for github.com")
     limit = (now or datetime.now(timezone.utc)) - timedelta(days=WAIT_DAYS)
     ref, head = read_default_branch(repository)
-    url = (
-        f"https://api.github.com/repos/{github[1]}/{github[2]}/activity"
-        f"?ref={ref}&per_page=100"
-    )
+    url = f"{find_api(repository)}/activity?ref={ref}&per_page=100"
     for _ in range(MAX_ACTIVITY_PAGES):
         activities, url = read(url)
         for activity in activities:
             if datetime.fromisoformat(activity["timestamp"]) <= limit:
-                check_commit(activity["after"])
-                if not is_ancestor(github, activity["after"], head, read):
+                if not is_ancestor(repository, activity["after"], head, read):
                     raise SkillError("the default branch was rewritten during the wait")
                 return activity["after"]
         if not url:
@@ -168,14 +161,20 @@ def has_waited(repository, commit, waited_commit, read=read_github):
     This also rejects a commit that exists only in a fork: GitHub serves those
     under the original repository's URL.
     """
-    return is_ancestor(GITHUB_PATTERN.fullmatch(repository), commit, waited_commit, read)
+    return is_ancestor(repository, commit, waited_commit, read)
 
 
-def is_ancestor(github, older, newer, read):
+def find_api(repository):
+    github = GITHUB_PATTERN.fullmatch(repository)
+    if not github:
+        raise SkillError("push times are only available for github.com")
+    return f"https://api.github.com/repos/{github[1]}/{github[2]}"
+
+
+def is_ancestor(repository, older, newer, read):
+    check_commit(older)
+    check_commit(newer)
     if older == newer:
         return True
-    comparison, _ = read(
-        f"https://api.github.com/repos/{github[1]}/{github[2]}"
-        f"/compare/{older}...{newer}?per_page=1"
-    )
+    comparison, _ = read(f"{find_api(repository)}/compare/{older}...{newer}?per_page=1")
     return comparison["status"] in ("ahead", "identical")

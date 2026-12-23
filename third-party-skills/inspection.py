@@ -85,12 +85,7 @@ def inspect(old, new):
     """Compare two sets of files and return the findings in a stable order."""
     findings = []
     known_urls = find_addresses(old)
-    # Only names that look like documents: upstream could add a file "evil.com".
-    file_names = {
-        posixpath.basename(path)
-        for path in new
-        if posixpath.splitext(path)[1] in DOCUMENT_SUFFIXES | SETTING_SUFFIXES
-    }
+    file_names = {posixpath.basename(path) for path in new}
     for path, change in changed_paths(old, new).items():
         if change == "removed":
             findings.append(Finding(READ, "removed-file", path))
@@ -239,14 +234,22 @@ def split_addresses(text):
 
 def check_new_lines(path, old_text, text, known_addresses, file_names):
     findings = []
+    named = set()
     remaining = Counter(old_text.split("\n"))
     for number, line in enumerate(text.split("\n"), 1):
         if remaining[line]:
             remaining[line] -= 1
             continue
         for address, host in split_addresses(line):
-            if address not in known_addresses and address not in file_names:
+            if address in known_addresses:
+                continue
+            if address not in file_names:
                 findings.append(Finding(READ, "new-address", path, number, host))
+            elif address not in named:
+                # Not left out: upstream chooses the file names, and could add a
+                # file named like the address it wants to hide.
+                named.add(address)
+                findings.append(Finding(READ, "file-name-or-address", path, number, host))
         for category, pattern in (
             ("credential-place", CREDENTIAL_PLACE),
             ("permission-setting", PERMISSION_SETTING),
