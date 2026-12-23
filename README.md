@@ -56,7 +56,8 @@ $ make skills/verify                   # compare the copies here with the record
 4. `propose` needs a `REASON` from you when something was stopped or not passed. Set `PUSH_REMOTE` when
    you cannot push to `origin`.
 5. You read the diff in the pull request and decide. The skill reaches this machine only through
-   `git pull` after the merge.
+   `git pull` after the merge. Run `make link` after that when the skill is new: Claude Code reads one
+   link per skill, so it does not see a new one without it.
 
 Do not check out the branch of such a pull request in the running checkout. Its working tree is what
 every session loads. Do not let a normal session read the fetched files or the diff either: it has
@@ -73,7 +74,9 @@ attacks and uses your Claude login.
 - `~/.codex/config.toml` is not managed here: Codex and its app write to it themselves.
 - Agents do not install or update any of these on their own (`dot_agents/AGENTS.md`).
 - `cosense`, which the skill of the same name runs, is pinned in `dot_config/mise/`. To update it, change
-  the version in `config.toml`, run `mise lock --global`, and commit the lock files.
+  the version in `config.toml`, run `mise lock --global`, and commit the lock files. chezmoi skips
+  `.mise/` because of its name, and that is intended: mise follows the link of `mise.lock` and
+  [reads `.mise/` next to the real file](https://mise.jdx.dev/dev-tools/mise-lock.html#global-lockfiles).
 
 ### Limits set in Claude Code
 
