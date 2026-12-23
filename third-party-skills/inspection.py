@@ -1,0 +1,281 @@
+"""Find suspicious content in a skill with fixed rules, without AI."""
+
+import posixpath
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass
+
+from skill_files import EXECUTABLE, SYMLINK, changed_paths, safe_name
+
+BLOCK = "block"
+READ = "read"
+
+
+@dataclass(frozen=True)
+class Finding:
+    level: str
+    category: str
+    file: str
+    line: int = 0
+    note: str = ""
+
+
+BLANK_CHARACTERS = {
+    "\u034f", "\u115f", "\u1160", "\u17b4", "\u17b5", "\u2800", "\u3164", "\uffa0",
+}  # fmt: skip
+HIDDEN_CATEGORIES = {"Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp"}
+EMOJI_CATEGORIES = {"So", "Sm", "Sk"}
+EMOJI_OUTSIDE_CATEGORIES = set("‼⁉ℹ〰〽#*0123456789")
+
+LONG_RUN = re.compile(r"[A-Za-z0-9+/_-]{80,}")
+ENCODED_LINE = re.compile(r"[\s>#*]*([A-Za-z0-9+/_-]{40,})={0,2}\s*")
+REPEATED_CODES = re.compile(
+    r"(?:\\x[0-9a-fA-F]{2}){16,}"
+    r"|(?:\\u\{?[0-9a-fA-F]{4,6}\}?){16,}"
+    r"|(?:&#x?[0-9a-fA-F]{1,6};){16,}"
+    r"|(?:%[0-9a-fA-F]{2}){40,}"
+    r"|(?:(?:0x)?[0-9a-fA-F]{1,3}\s*,\s*){40,}"
+)
+
+URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{0,20}://[^\s\"'<>`)\]}]+")
+DOMAIN = re.compile(
+    r"(?<![\w.@/-])(?:[a-zA-Z0-9-]+\.)+"
+    r"(?:com|net|org|io|dev|app|ai|jp|co|me|xyz|info|cloud|site|top|ru|cn)(?![\w-])"
+)
+IP_ADDRESS = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+
+CREDENTIAL_PLACE = re.compile(
+    r"\.ssh\b|\.aws\b|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.kube\b|\.docker/config"
+    r"|\.config/(?:gh|gcloud)|\.git-credentials|\.env\b|id_(?:rsa|ed25519|ecdsa)"
+    r"|keychain|find-(?:generic|internet)-password|gh auth token"
+    r"|credentials?\.json|auth\.json|\bcookies?\b|local storage"
+    r"|(?-i:[A-Z_]{0,40}(?:TOKEN|SECRET|PASSWORD|API_?KEY)\b)",
+    re.IGNORECASE,
+)
+PERMISSION_SETTING = re.compile(
+    r"allowed-?_?tools|bypassPermissions|dangerously|permission-mode|\bsandbox"
+    r"|\.claude\b|\.codex\b|\.agents\b|settings(?:\.local)?\.json|config\.toml"
+    r"|CLAUDE\.md|AGENTS\.md|\bmcp\b|mcpServers|\bhooks?\b|\bsudo\b|\bchmod\b"
+    r"|LaunchAgents|crontab|\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|profile)\b",
+    re.IGNORECASE,
+)
+INLINE_COMMAND = re.compile(r"!`|^\s*(?:```|~~~)+\s*!")
+
+DOCUMENT_SUFFIXES = {".md", ".txt"}
+SETTING_SUFFIXES = {".json", ".yaml", ".yml", ".toml"}
+KNOWN_KEYS = {
+    "agent", "allowed-tools", "argument-hint", "compatibility", "context", "description",
+    "disable-model-invocation", "disallowed-tools", "effort", "hooks", "license",
+    "metadata", "model", "name", "paths", "shell", "user-invocable", "when_to_use",
+}  # fmt: skip
+
+
+def inspect(old, new):
+    """Compare two sets of files and return the findings in a stable order."""
+    findings = []
+    known_urls = find_addresses(old)
+    for path, change in changed_paths(old, new).items():
+        if change == "removed":
+            findings.append(Finding(READ, "removed-file", path))
+    for path, file in sorted(new.items()):
+        findings += check_name(path)
+        if file.mode == SYMLINK:
+            findings += check_symlink(path, new)
+            continue
+        text = file.text
+        if text is None:
+            findings.append(Finding(BLOCK, "binary", path))
+            continue
+        findings += check_hidden_characters(path, text)
+        findings += check_encoded_text(path, text)
+        if old.get(path) == file:
+            continue
+        old_text = old[path].text if path in old else None
+        findings += check_file_kind(path, file, text)
+        findings += check_new_lines(path, old_text or "", text, known_urls)
+        findings += check_frontmatter(path, old_text or "", text)
+    return [make_safe(finding) for finding in findings]
+
+
+def make_safe(finding):
+    return Finding(
+        finding.level,
+        finding.category,
+        safe_name(finding.file),
+        finding.line,
+        safe_name(finding.note),
+    )
+
+
+def check_name(path):
+    if any(is_hidden(path, index) or path[index] < " " for index in range(len(path))):
+        return [Finding(BLOCK, "hidden-character", path)]
+    return []
+
+
+def is_hidden(line, index):
+    character = line[index]
+    if " " <= character <= "~" or character == "\t":
+        return False
+    if character == "\r":
+        return index != len(line) - 1
+    before = line[index - 1] if index else ""
+    after = line[index + 1] if index + 1 < len(line) else ""
+    # Common emoji need these two characters. A run of them could carry data,
+    # so each one is accepted only next to an emoji.
+    if character == "\ufe0f":
+        return not (is_emoji(before) or before in EMOJI_OUTSIDE_CATEGORIES)
+    if character == "\u200d":
+        return not ((is_emoji(before) or before == "\ufe0f") and is_emoji(after))
+    if "\ufe00" <= character <= "\ufe0e" or "\U000e0100" <= character <= "\U000e01ef":
+        return True
+    if "\u180b" <= character <= "\u180f" or character in BLANK_CHARACTERS:
+        return True
+    return unicodedata.category(character) in HIDDEN_CATEGORIES
+
+
+def is_emoji(character):
+    return bool(character) and unicodedata.category(character) in EMOJI_CATEGORIES
+
+
+def check_hidden_characters(path, text):
+    return [
+        Finding(BLOCK, "hidden-character", path, number)
+        for number, line in enumerate(text.split("\n"), 1)
+        if not line.isascii() or not line.isprintable()
+        if any(is_hidden(line, index) for index in range(len(line)))
+    ]
+
+
+def looks_encoded(run):
+    """Tell encoded data from separators, paths and long names."""
+    if len(set(run)) < 10:
+        return False
+    has_all_kinds = (
+        any(c.isupper() for c in run)
+        and any(c.islower() for c in run)
+        and any(c.isdigit() for c in run)
+    )
+    return run.isalnum() or has_all_kinds
+
+
+def check_encoded_text(path, text):
+    findings = []
+    block = []
+    for number, line in enumerate(text.split("\n") + [""], 1):
+        runs = [match[0] for match in LONG_RUN.finditer(line)]
+        if any(looks_encoded(run) for run in runs) or REPEATED_CODES.search(line):
+            findings.append(Finding(BLOCK, "encoded-text", path, number))
+        encoded = ENCODED_LINE.fullmatch(line)
+        if encoded:
+            block.append(encoded[1])
+            continue
+        if len(block) >= 2 and looks_encoded("".join(block)):
+            findings.append(Finding(BLOCK, "encoded-text", path, number - len(block)))
+        block = []
+    return findings
+
+
+def check_symlink(path, files):
+    """Accept only a link that leads straight to a file or folder of the skill.
+
+    A link through another link, or one that goes down and up again, can end
+    up outside although the text of its path stays inside.
+    """
+    target = files[path].text
+    allowed = False
+    if target and re.fullmatch(r"(?:\.\./)*(?!\.\.?(?:/|$))[^/]+(?:/(?!\.\.?(?:/|$))[^/]+)*", target):
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+        links = {name for name, file in files.items() if file.mode == SYMLINK}
+        parts = resolved.split("/")
+        prefixes = {"/".join(parts[:depth]) for depth in range(1, len(parts) + 1)}
+        exists = any(name == resolved or name.startswith(resolved + "/") for name in files)
+        allowed = exists and not prefixes & links
+    if allowed:
+        return [Finding(READ, "symlink", path)]
+    return [Finding(BLOCK, "symlink-outside", path)]
+
+
+def check_file_kind(path, file, text):
+    suffix = posixpath.splitext(path)[1].lower()
+    if file.mode == EXECUTABLE or text.startswith("#!"):
+        return [Finding(READ, "script", path)]
+    if suffix in SETTING_SUFFIXES:
+        return [Finding(READ, "setting-file", path)]
+    if suffix not in DOCUMENT_SUFFIXES:
+        return [Finding(READ, "script", path)]
+    return []
+
+
+def find_addresses(files):
+    """Collect every URL, domain and IP address in the files."""
+    addresses = set()
+    for file in files.values():
+        if file.mode != SYMLINK and file.text:
+            addresses.update(address for address, _ in split_addresses(file.text))
+    return addresses
+
+
+def split_addresses(text):
+    """Yield each address with the host to show for it."""
+    for match in URL.finditer(text):
+        # "https://github.com@evil.example" leads to evil.example.
+        host = re.split(r"[/?#\\]", match[0].split("://", 1)[1])[0].rsplit("@", 1)[-1]
+        yield match[0], host
+    for pattern in (DOMAIN, IP_ADDRESS):
+        for match in pattern.finditer(URL.sub(" ", text)):
+            yield match[0], match[0]
+
+
+def check_new_lines(path, old_text, text, known_addresses):
+    findings = []
+    remaining = Counter(old_text.split("\n"))
+    for number, line in enumerate(text.split("\n"), 1):
+        if remaining[line]:
+            remaining[line] -= 1
+            continue
+        for address, host in split_addresses(line):
+            if address not in known_addresses:
+                findings.append(Finding(READ, "new-address", path, number, host))
+        for category, pattern in (
+            ("credential-place", CREDENTIAL_PLACE),
+            ("permission-setting", PERMISSION_SETTING),
+        ):
+            match = pattern.search(line)
+            if match:
+                findings.append(Finding(READ, category, path, number, match[0]))
+        if INLINE_COMMAND.search(line):
+            findings.append(Finding(READ, "inline-command", path, number))
+    return findings
+
+
+def read_frontmatter(text):
+    """Return the raw lines of each top-level key.
+
+    A YAML parser is not used: the raw lines also show a change that a parser
+    would hide, such as a duplicate key.
+    """
+    lines = text.split("\n")
+    if lines[0].rstrip() != "---":
+        return {}
+    keys = {}
+    current = ""
+    for line in lines[1:]:
+        if line.rstrip() in ("---", "..."):
+            break
+        match = re.match(r"([\w-]+)\s*:", line)
+        if match:
+            current = match[1]
+        keys.setdefault(current, []).append(line)
+    return keys
+
+
+def check_frontmatter(path, old_text, text):
+    old_keys = read_frontmatter(old_text)
+    new_keys = read_frontmatter(text)
+    return [
+        Finding(READ, "frontmatter", path, 1, key if key in KNOWN_KEYS else "other-key")
+        for key in sorted(old_keys.keys() | new_keys.keys())
+        if old_keys.get(key) != new_keys.get(key)
+    ]

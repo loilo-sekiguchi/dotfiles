@@ -30,17 +30,19 @@ copy in use. Move that directory away and run it again.
 
 ### Third-party skills
 
-Skills maintained outside this repository live under `dot_agents/skills/` like the handwritten ones,
-because `~/.agents/skills` is this repository. Install one with the `skills` CLI, which takes any Git
-repository, URL or local path as a source, then commit what it wrote:
+Skills maintained outside this repository live under `dot_agents/skills/` like the handwritten ones.
+`third-party-skills/sources.json` records the repository, path and commit each one was copied from.
+The `skills` CLI is not used: it writes straight into the directory that running agents read, and it
+does not show what changed.
 
 ```bash
-$ npx --yes skills add mattpocock/skills --skill grilling --global --yes
-$ make skills/update # update every skill recorded in dot_skill-lock.json
+$ make skills/outdated                 # compare the recorded commits with upstream
+$ make skills/verify                   # compare the copies here with the recorded commits
+$ make skills/inspect SKILL=grilling   # fetch an update into a temporary directory and inspect it
 ```
 
-Run `make link` afterwards so that a newly added skill also reaches `~/.claude/skills`.
-[skills.sh](https://www.skills.sh/) indexes what is out there.
+`skills/inspect` takes the newest commit that has been on the default branch for 7 days, or `COMMIT`.
+A new skill also needs `REPOSITORY` and `SKILL_PATH`. `FRESH=1` inspects every file as if it were new.
 
 ### Repository-specific agent overrides
 

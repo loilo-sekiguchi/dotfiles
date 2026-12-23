@@ -1,0 +1,12 @@
+{
+  "cosense": {
+    "repository": "https://github.com/helpfeel/cosense-cli.git",
+    "path": "skills/cosense",
+    "commit": "0ef897b3b8cf9d5f81f9ae8e1efdd9b90aeab4d6"
+  },
+  "grilling": {
+    "repository": "https://github.com/mattpocock/skills.git",
+    "path": "skills/productivity/grilling",
+    "commit": "7739eaed7f8f3915437a8def198a6d0d7206dbc7"
+  }
+}

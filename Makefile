@@ -1,4 +1,4 @@
-.PHONY: link gh git/ignore mac mise skills/update vscode vscode/dump vscode/extensions brew brew/dump
+.PHONY: link gh git/ignore mac mise skills/inspect skills/verify skills/outdated skills/test vscode vscode/dump vscode/extensions brew brew/dump
 
 DIR=$(dir $(realpath $(firstword $(MAKEFILE_LIST))))
 
@@ -42,8 +42,20 @@ mise:
 	mise prune -y
 	mise reshim
 
-skills/update:
-	npx --yes skills update --global --yes
+THIRD_PARTY_SKILLS=python3 -B $(DIR)third-party-skills/manage.py
+
+skills/inspect:
+	@$(THIRD_PARTY_SKILLS) inspect "$(SKILL)" --commit="$(COMMIT)" \
+		--repository="$(REPOSITORY)" --path="$(SKILL_PATH)" $(if $(FRESH),--fresh)
+
+skills/verify:
+	@$(THIRD_PARTY_SKILLS) verify
+
+skills/outdated:
+	@$(THIRD_PARTY_SKILLS) outdated
+
+skills/test:
+	@python3 -B -m unittest discover -s $(DIR)third-party-skills
 
 VSCODE_CONFIG_DIR=${HOME}/Library/Application\ Support/Code/User
 VSCODE_CONFIG_FILES=settings.json keybindings.json snippets
