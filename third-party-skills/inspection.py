@@ -56,6 +56,10 @@ DOMAIN = re.compile(
 )
 IP_ADDRESS = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])", re.ASCII)
 
+# re.ASCII also narrows \s to ASCII, but Japanese text often has a full-width space
+# in it. The lines are changed with this before the three patterns below see them,
+# so that a plain space in a pattern stands for any white space.
+WHITE_SPACE = re.compile(r"\s+")
 CREDENTIAL_PLACE = re.compile(
     r"\.ssh\b|\.aws\b|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.kube\b|\.docker/config"
     r"|\.config/(?:gh|gcloud)|\.git-credentials|\.env\b|id_(?:rsa|ed25519|ecdsa)"
@@ -267,12 +271,13 @@ def check_new_lines(path, old_text, text, known_addresses, file_names):
                 # file named like the address it wants to hide.
                 named.add(address)
                 findings.append(Finding(READ, "file-name-or-address", path, number, host))
+        plain_line = WHITE_SPACE.sub(" ", line)
         for category, pattern in (
             ("credential-place", CREDENTIAL_PLACE),
             ("permission-setting", PERMISSION_SETTING),
             ("download-command", DOWNLOAD),
         ):
-            match = pattern.search(line)
+            match = pattern.search(plain_line)
             if match:
                 findings.append(Finding(READ, category, path, number, match[0]))
         if INLINE_COMMAND.search(line):

@@ -168,6 +168,20 @@ class MustReadTest(unittest.TestCase):
                 findings = inspect(files(), files(note__md=text))
                 self.assertIn((category, note), {(f.category, f.note) for f in findings})
 
+    def test_any_white_space_separates_words(self):
+        for category, text, note in (
+            ("download-command", "run npm{}install left-pad", "npm?install"),
+            ("download-command", "npm{0}-g{0}install left-pad", "npm?-g?install"),
+            ("download-command", "cat x |{}sh", "??sh"),
+            ("download-command", "git{}clone x", "git?clone"),
+            ("credential-place", "gh{0}auth{0}token", "gh?auth?token"),
+            ("credential-place", "read local{}storage", "local?storage"),
+        ):
+            for space in (" ", "  ", "\t", "\u00a0", "\u2003", "\u202f", "\u3000"):
+                with self.subTest(text=text, space=space):
+                    findings = inspect(files(), files(note__md=text.format(space)))
+                    self.assertIn((category, note), {(f.category, f.note) for f in findings})
+
     def test_longer_host_is_not_taken_for_the_known_one(self):
         old = files(note__md="https://example.com")
         new = files(note__md="https://example.com例.evil.example")
