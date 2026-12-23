@@ -47,24 +47,30 @@ THIRD_PARTY_SKILLS=python3 -B $(THIRD_PARTY_SKILLS_DIR)/manage.py
 
 # These values can be copied from a web page. Written as $(NAME) in a recipe, a
 # value could run commands in make or in the shell, so recipes read the copies.
-unexport SKILL COMMIT REPOSITORY SKILL_PATH FRESH
+unexport SKILL COMMIT REPOSITORY SKILL_PATH FRESH WORK BASE PUSH_REMOTE REASON SIGNATURE
 export INPUT_SKILL := $(value SKILL)
 export INPUT_COMMIT := $(value COMMIT)
 export INPUT_REPOSITORY := $(value REPOSITORY)
 export INPUT_SKILL_PATH := $(value SKILL_PATH)
 export INPUT_FRESH := $(value FRESH)
+export INPUT_WORK := $(value WORK)
+export INPUT_BASE := $(value BASE)
+export INPUT_PUSH_REMOTE := $(value PUSH_REMOTE)
+export INPUT_REASON := $(value REASON)
+export INPUT_SIGNATURE := $(value SIGNATURE)
 
 skills/inspect:
 	@$(THIRD_PARTY_SKILLS) inspect "$$INPUT_SKILL" --commit="$$INPUT_COMMIT" \
 		--repository="$$INPUT_REPOSITORY" --path="$$INPUT_SKILL_PATH" $${INPUT_FRESH:+--fresh}
 
 skills/review:
-	@$(THIRD_PARTY_SKILLS) review "$(WORK)"
+	@$(THIRD_PARTY_SKILLS) review "$$INPUT_WORK"
 
 # Set REASON to propose a skill that was stopped or not passed by the review.
 skills/propose:
-	@$(THIRD_PARTY_SKILLS) propose $(WORK) --base="$(or $(BASE),origin/main)" \
-		--push-remote="$(PUSH_REMOTE)" --reason="$(REASON)" --signature="$(SIGNATURE)"
+	@$(THIRD_PARTY_SKILLS) propose $$INPUT_WORK --base="$${INPUT_BASE:-origin/main}" \
+		--push-remote="$$INPUT_PUSH_REMOTE" --reason="$$INPUT_REASON" \
+		--signature="$$INPUT_SIGNATURE"
 
 skills/verify:
 	@$(THIRD_PARTY_SKILLS) verify

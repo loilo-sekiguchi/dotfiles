@@ -122,6 +122,30 @@ class ProposeTest(unittest.TestCase):
         with self.assertRaisesRegex(SkillError, "inspect it again"):
             self.propose(work)
 
+    def test_ignored_files_are_committed(self):
+        with (self.running / ".git" / "info" / "exclude").open("a") as exclude:
+            exclude.write("SKILL.md\n")
+        ignore = self.folder / "ignore"
+        ignore.write_text("*.md\n")
+        config = self.folder / "gitconfig"
+        config.write_text(f"[core]\n\texcludesFile = {ignore}\n")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)}):
+            self.propose(self.work())
+
+    def test_commit_that_differs_from_the_reviewed_files_is_not_pushed(self):
+        attributes = self.folder / "attributes"
+        attributes.write_text("*.md ident\n")
+        config = self.folder / "gitconfig"
+        config.write_text(f"[core]\n\tattributesFile = {attributes}\n")
+        new = {"SKILL.md": SkillFile(REGULAR, b"$Id: changed by git $\n")}
+        with (
+            mock.patch.dict(globals(), {"NEW": new}),
+            mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)}),
+            self.assertRaisesRegex(SkillError, "differently"),
+        ):
+            self.propose(self.work())
+        self.assertNotIn("chore/", self.git(self.folder / "remote", "branch"))
+
     def test_missing_review_is_refused(self):
         work = self.work()
         (work / "review.json").unlink()

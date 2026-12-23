@@ -73,22 +73,24 @@ def fetch_skill(repository, path, commit, protocols=("https",)):
     """
     check_commit(commit)
     with tempfile.TemporaryDirectory(prefix="skill-fetch-") as directory:
-        git = ["-C", directory]
         run_git(["init", "--quiet", "--bare", directory], protocols)
         run_git(
-            [*git, "fetch", "--quiet", "--depth=1", "--no-tags", "--", repository, commit],
+            ["-C", directory, "fetch", "--quiet", "--depth=1", "--no-tags", "--", repository, commit],
             protocols,
         )
-        listing = run_git(
-            [*git, "ls-tree", "-r", "-z", "-l", "--end-of-options", f"{commit}:{path}"]
-        )
-        entries = parse_listing(listing)
-        files = {}
-        for name, (mode, blob) in entries.items():
-            files[name] = SkillFile(mode, run_git([*git, "cat-file", "blob", blob]))
+        files = read_commit(directory, commit, path)
     if "SKILL.md" not in files:
         raise SkillError("no SKILL.md in the given path")
     return files
+
+
+def read_commit(directory, commit, path):
+    git = ["-C", str(directory)]
+    listing = run_git([*git, "ls-tree", "-r", "-z", "-l", "--end-of-options", f"{commit}:{path}"])
+    return {
+        name: SkillFile(mode, run_git([*git, "cat-file", "blob", blob]))
+        for name, (mode, blob) in parse_listing(listing).items()
+    }
 
 
 def parse_listing(listing):

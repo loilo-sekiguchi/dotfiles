@@ -15,6 +15,7 @@ from pathlib import Path
 from inspection import BLOCK
 from review import NO_PROBLEM, describe_review
 from skill_files import SkillError, digest, read_folder, write_folder
+from upstream import read_commit
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 
@@ -111,12 +112,17 @@ def propose(works, base, push_remote, reason, signature, describe_report):
     if signature:
         sections.append(f"🤖 {signature}\n")
 
-    git(clone, "add", "--all")
+    # Without --force, the ignore rules of this user would drop files silently.
+    git(clone, "add", "--all", "--force")
     if not git(clone, "status", "--porcelain"):
         raise SkillError("nothing changed")
     title = f"chore(skills): update {' and '.join(names)}"
     commits = "\n".join(f"{r['skill']}: {r['repository']} {r['commit']}" for r, _, _ in changes)
     git(clone, "commit", "--quiet", "--message", f"{title}\n\nCopied from upstream unchanged:\n{commits}")
+    for report, _, _ in changes:
+        committed = read_commit(clone, "HEAD", f"dot_agents/skills/{report['skill']}")
+        if digest(committed) != report["new_digest"]:
+            raise SkillError(f"git stored {report['skill']} differently from the reviewed files")
     push_url = git(REPOSITORY, "remote", "get-url", "--push", push_remote or base_remote)
     git(clone, "push", "--quiet", push_url, f"HEAD:refs/heads/{branch}")
 
