@@ -1,8 +1,14 @@
 {
   "permissions": {
+    "ask": [
+      "Edit(~/.local/share/chezmoi/dot_agents/skills/**)",
+      "Edit(~/.agents/skills/**)",
+      "Edit(~/.claude/skills/**)"
+    ],
     "defaultMode": "auto",
     "disableBypassPermissionsMode": "disable"
   },
+  "disableSkillShellExecution": true,
   "enabledPlugins": {
     "claude-code-setup@claude-plugins-official": true,
     "claude-md-management@claude-plugins-official": true,
