@@ -38,11 +38,23 @@ REPEATED_CODES = re.compile(
     r"|(?:(?:0x)?[0-9a-fA-F]{1,3}\s*,\s*){40,}"
 )
 
-URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{0,20}://[^\s\"'<>`)\]}]+")
+# The patterns below use re.ASCII. Otherwise a Japanese letter counts as part of a
+# word, and nothing written right next to one would be found.
+#
+# A URL ends at the first letter outside ASCII, because text can follow it without
+# a space. The group holds what follows: "https://a.example" and a longer host that
+# starts the same way must not be taken for one address.
+URL = re.compile(
+    r"\b[a-zA-Z][a-zA-Z0-9+.-]{0,20}://"
+    r"(?:[^\s\"'<>`)\]}\u0080-\U0010ffff]+|[^\s\"'<>`)\]}]+)(?=([^\x00-\x7f]*\.?))",
+    re.ASCII,
+)
 # Any last label is accepted. A list of known ones would let the others through,
 # and some, such as .sh and .md, are also file suffixes.
-DOMAIN = re.compile(r"(?<![\w./-])(?:[a-zA-Z0-9-]{1,63}\.)+[a-zA-Z]{2,24}(?![\w-])(?:/|:\d+)?")
-IP_ADDRESS = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+DOMAIN = re.compile(
+    r"(?<![\w./-])(?:[a-zA-Z0-9-]{1,63}\.)+[a-zA-Z]{2,24}(?![\w-])(?:/|:\d+)?", re.ASCII
+)
+IP_ADDRESS = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])", re.ASCII)
 
 CREDENTIAL_PLACE = re.compile(
     r"\.ssh\b|\.aws\b|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.kube\b|\.docker/config"
@@ -50,20 +62,21 @@ CREDENTIAL_PLACE = re.compile(
     r"|keychain|find-(?:generic|internet)-password|gh auth token"
     r"|credentials?\.json|auth\.json|\bcookies?\b|local storage"
     r"|(?-i:[A-Z_]{0,40}(?:TOKEN|SECRET|PASSWORD|API_?KEY)\b)",
-    re.IGNORECASE,
+    re.ASCII | re.IGNORECASE,
 )
 PERMISSION_SETTING = re.compile(
     r"allowed-?_?tools|bypassPermissions|dangerously|permission-mode|\bsandbox"
     r"|\.claude\b|\.codex\b|\.agents\b|settings(?:\.local)?\.json|config\.toml"
     r"|CLAUDE\.md|AGENTS\.md|\bmcp\b|mcpServers|\bhooks?\b|\bsudo\b|\bchmod\b"
     r"|LaunchAgents|crontab|\.(?:zshrc|zshenv|zprofile|bashrc|bash_profile|profile)\b",
-    re.IGNORECASE,
+    re.ASCII | re.IGNORECASE,
 )
 DOWNLOAD = re.compile(
     r"\b(?:curl|wget|nc|ncat|telnet|scp|rsync|npx|bunx|uvx|pipx|git clone)\b"
     r"|\b(?:npm|pnpm|yarn|bun|pip3?|uv|brew|gem|cargo|go|mise|apt|apt-get)\s+"
     r"(?:-\S+\s+)*(?:i|add|install|tap|get|use|run)\b"
-    r"|\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|fi)?sh\b"
+    r"|\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|fi)?sh\b",
+    re.ASCII,
 )
 INLINE_COMMAND = re.compile(r"!`|^\s*(?:```|~~~)+\s*!")
 # Any number of "../" first, then names only: no "." or ".." after a name.
@@ -224,9 +237,13 @@ def find_addresses(files):
 def split_addresses(text):
     """Yield each address with the host to show for it."""
     for match in URL.finditer(text):
+        rest = match[0].split("://", 1)[1]
+        # A dot after the other letters means that the host goes on.
+        if match[1].endswith(".") and not re.search(r"[/?#\\]", rest):
+            rest += match[1]
         # "https://github.com@evil.example" leads to evil.example.
-        host = re.split(r"[/?#\\]", match[0].split("://", 1)[1])[0].rsplit("@", 1)[-1]
-        yield match[0], host
+        host = re.split(r"[/?#\\]", rest)[0].rsplit("@", 1)[-1]
+        yield match[0] + match[1], host
     for pattern in (DOMAIN, IP_ADDRESS):
         for match in pattern.finditer(URL.sub(" ", text)):
             yield match[0], re.split(r"[/:]", match[0])[0]
@@ -267,7 +284,8 @@ def read_frontmatter(text):
     """Return the raw lines of each top-level key.
 
     A YAML parser is not used: the raw lines also show a change that a parser
-    would hide, such as a duplicate key.
+    would hide, such as a duplicate key. A line that is neither a plain key nor
+    part of the value above it gets its own entry, so that it is reported.
     """
     lines = text.split("\n")
     if lines[0].rstrip() != "---":
@@ -277,9 +295,11 @@ def read_frontmatter(text):
     for line in lines[1:]:
         if line.rstrip() in ("---", "..."):
             break
-        match = re.match(r"([\w-]+)\s*:", line)
+        match = re.match(r"([\"']?)([\w-]+)\1\s*:", line)
         if match:
-            current = match[1]
+            current = match[2]
+        elif re.match(r"(?!-(?:\s|$))[^\s#]", line):
+            current = line
         keys.setdefault(current, []).append(line)
     return keys
 

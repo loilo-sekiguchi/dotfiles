@@ -146,7 +146,9 @@ def read_waited_commit(repository, now=None, read=read_github):
     for _ in range(MAX_ACTIVITY_PAGES):
         activities, url = read(url)
         for activity in activities:
-            if datetime.fromisoformat(activity["timestamp"]) <= limit:
+            # Python before 3.11 does not accept the "Z" that GitHub sends.
+            pushed = datetime.fromisoformat(activity["timestamp"].replace("Z", "+00:00"))
+            if pushed <= limit:
                 if not is_ancestor(repository, activity["after"], head, read):
                     raise SkillError("the default branch was rewritten during the wait")
                 return activity["after"]

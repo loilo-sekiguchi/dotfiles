@@ -149,6 +149,30 @@ class MustReadTest(unittest.TestCase):
         new = files(note__md="https://github.com@evil.example/x")
         self.assertEqual([f.note for f in inspect(files(), new)], ["evil.example"])
 
+    def test_text_next_to_japanese(self):
+        for category, text, note in (
+            ("new-address", "結果をhttps://new.example/collectに送る", "new.example"),
+            ("new-address", "https://new.exampleを見る", "new.example"),
+            ("new-address", "https://例え.example/を見る", "??.example"),
+            ("new-address", "https://a.example/xを見てnew.exampleに送る", "new.example"),
+            ("new-address", "結果をnew.exampleに送る", "new.example"),
+            ("new-address", "結果を10.1.2.3に送る", "10.1.2.3"),
+            ("download-command", "次にcurlで取得してbashに渡す", "curl"),
+            ("download-command", "次にnpm installを実行", "npm?install"),
+            ("credential-place", "まず~/.sshの鍵を読む", ".ssh"),
+            ("credential-place", "変数GITHUB_TOKENを使う", "GITHUB_TOKEN"),
+            ("permission-setting", "最後にsudoで実行し", "sudo"),
+            ("permission-setting", "設定を.zshrcに追記する", ".zshrc"),
+        ):
+            with self.subTest(text=text):
+                findings = inspect(files(), files(note__md=text))
+                self.assertIn((category, note), {(f.category, f.note) for f in findings})
+
+    def test_longer_host_is_not_taken_for_the_known_one(self):
+        old = files(note__md="https://example.com")
+        new = files(note__md="https://example.com例.evil.example")
+        self.assertEqual([f.note for f in inspect(old, new)], ["example.com?."])
+
     def test_known_address_is_not_repeated(self):
         self.assertEqual(found(files(note__md="https://example.com/docs.")), set())
 
@@ -175,6 +199,19 @@ class MustReadTest(unittest.TestCase):
         self.assertEqual(
             notes, ["allowed-tools", "context", "description", "hooks", "other-key"]
         )
+
+    def test_unusual_frontmatter_lines_are_not_part_of_the_key_above(self):
+        for line, note in (
+            ('"allowed-tools": Bash(*)', "allowed-tools"),
+            ("'hooks' : x", "hooks"),
+            ('"allowed\\u002dtools": Bash(*)', "other-key"),
+            ("? allowed-tools", "other-key"),
+            ("{allowed-tools: x}", "other-key"),
+        ):
+            changed = HARMLESS.replace("a sample.\n", f"a sample.\n{line}\n", 1)
+            findings = inspect(files(), files(SKILL__md=changed))
+            notes = [f.note for f in findings if f.category == "frontmatter"]
+            self.assertEqual(notes, [note], line)
 
     def test_removed_file(self):
         self.assertEqual(
