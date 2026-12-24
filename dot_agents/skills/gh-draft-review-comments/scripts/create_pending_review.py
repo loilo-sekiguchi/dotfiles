@@ -20,6 +20,12 @@ ALLOWED_COMMENT_KEYS = {
     "start_side",
 }
 
+GRAPHQL_REFUSED_HINT = (
+    "if GraphQL is refused in this environment, ask the user to submit or discard "
+    "the existing pending review and then run this again, or run this on a local "
+    "machine where GraphQL works"
+)
+
 
 class DraftReviewError(Exception):
     pass
@@ -220,10 +226,11 @@ def append_to_review(review: dict[str, Any], payload: dict[str, Any]) -> int:
         result = add_review_thread(node_id, comment)
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip()
+            hint = f"\n{GRAPHQL_REFUSED_HINT}" if index == 0 else ""
             raise DraftReviewError(
                 f"added {index} of {len(payload['comments'])} comments to pending "
                 f"review {review_id}, then comments[{index}] failed; "
-                f"do not retry automatically: {detail}"
+                f"do not retry automatically: {detail}{hint}"
             )
 
     print(
