@@ -121,21 +121,18 @@ local function root_dir(name, markers, check_cmd)
       checks[key] = check
       vim.system(check_cmd, { cwd = root }, vim.schedule_wrap(function(result)
         check.usable = result.code == 0
-        for _, resume in ipairs(check.waiting) do
-          resume()
+        if check.usable then
+          for _, waiting_on_dir in ipairs(check.waiting) do
+            waiting_on_dir(root)
+          end
         end
       end))
     end
 
-    local function start()
-      if check.usable then
-        on_dir(root)
-      end
-    end
-    if check.usable == nil then
-      table.insert(check.waiting, start)
-    else
-      start()
+    if check.usable then
+      on_dir(root)
+    elseif check.usable == nil then
+      table.insert(check.waiting, on_dir)
     end
   end
 end
@@ -158,9 +155,11 @@ vim.lsp.config('ruby_lsp', {
   root_dir = root_dir('ruby_lsp', { 'Gemfile', '.git' }, { 'ruby-lsp', '--version' }),
 })
 
+local tsserver_command = 'tsserver'
+
 -- The server shows an error when it finds no tsserver.js. TypeScript 7 has none.
 local function has_tsserver(root)
-  local command = vim.uv.fs_realpath(vim.fn.exepath('tsserver'))
+  local command = vim.uv.fs_realpath(vim.fn.exepath(tsserver_command))
   return command and vim.fs.root(command, 'lib/tsserver.js')
     or vim.fs.root(root or vim.fn.getcwd(), 'node_modules/typescript/lib/tsserver.js')
 end
@@ -178,7 +177,7 @@ vim.lsp.config('typescript_language_server', {
   filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact' },
   init_options = {
     disableAutomaticTypingAcquisition = true,
-    tsserver = { fallbackPath = 'tsserver' },
+    tsserver = { fallbackPath = tsserver_command },
   },
   root_dir = function(bufnr, on_dir)
     typescript_root_dir(bufnr, function(root)
