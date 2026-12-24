@@ -21,9 +21,10 @@ ALLOWED_COMMENT_KEYS = {
 }
 
 GRAPHQL_REFUSED_HINT = (
-    "if GraphQL is refused in this environment, ask the user to submit or discard "
-    "the existing pending review and then run this again, or run this on a local "
-    "machine where GraphQL works"
+    "only if the error above says that GraphQL itself was refused: ask the user to "
+    "submit or discard the existing pending review and then run this again, or run "
+    "this on a local machine where GraphQL works; for any other error, leave the "
+    "pending review as it is"
 )
 
 
