@@ -30,7 +30,7 @@ PR 全体へ機械的にコメントを付けない。次のような、コー�
 
 ## ワークフロー
 
-1. ユーザー指定の URL / 番号、または現在のブランチに対応する `gh pr view` から PR を特定する。`gh pr view` が使えない環境（クラウドセッションなど）では、[REST の代替](#pr-の特定)を使う。PR のリポジトリ、番号、URL、`headRefOid` を記録する。
+1. ユーザー指定の URL / 番号、または現在のブランチに対応する `gh pr view` から PR を特定する（使えない環境での代替は [PR の特定](#pr-の特定)）。PR のリポジトリ、番号、URL、`headRefOid` を記録する。
 2. PR 本文、commit、diff、周辺コード、テストを読み、根拠やレビュー補助が必要な箇所を絞る。コメント対象行は現在の unified diff に実在することを確認する。
 3. 根拠の種類を決める。公式仕様・API docs・ソース permalink などは [一次情報](#一次情報) として扱う。このセッションでの調査や合意は [セッション文脈](#セッション文脈) として扱う。読む順序・確認方法・影響範囲などは [レビュー補助](#レビュー補助) として扱う。同じコメントに複数を入れてよいが、ラベルを分ける。
 4. コメント本文と配置先を組み立て、投稿前に全件を見直す。本文には `🤖 <agent> (<model>)` の署名を必ず含め、位置はそのコメントが読みやすい形に合わせて決める。セッション文脈を details に入れる場合や、レビュー補助にコマンド出力を含める場合は、漏えいチェックを必ず通す。
@@ -38,19 +38,18 @@ PR 全体へ機械的にコメントを付けない。次のような、コー�
 
 ### PR の特定
 
-PR の当たりを付けるとき:
-
 ```bash
 gh pr view --json number,url,title,headRefOid
 ```
 
-`gh pr view` が使えない環境では、REST で現在のブランチの PR を探す。
+`gh pr view` が使えない環境（クラウドセッションなど）では、REST で現在のブランチの PR を探す。
 
 ```bash
-gh api "repos/<owner>/<repo>/pulls?head=<owner>:<branch>&state=open"
+gh api "repos/<owner>/<repo>/pulls?head=<owner>:<branch>&state=open" \
+  --jq '.[] | {number, url: .html_url, title, headRefOid: .head.sha}'
 ```
 
-結果は配列で、URL は `html_url`、`headRefOid` は `head.sha` に当たる。fork からの PR では、`head=` の `<owner>` を fork の所有者にする。番号が分かっていれば `gh api repos/<owner>/<repo>/pulls/<number>` で直接取得する。
+fork からの PR では、`head=` の `<owner>` を fork の所有者にする。番号が分かっていれば `repos/<owner>/<repo>/pulls/<number>` を直接取得し、`--jq` の先頭の `.[] |` を外す。
 
 ## 一次情報
 
@@ -197,4 +196,4 @@ python3 <skill-dir>/scripts/create_pending_review.py \
 - 現在のユーザーによる pending review が既にある場合、その review の `commit_id` も現在の PR HEAD と一致すること
 - コメントが `path`、`line`、`side`、`body` を持つこと
 
-既存の pending review がある場合は、新規 review を作らず、GraphQL の `addPullRequestReviewThread` でその review にコメントを追記する（GitHub では 1 人が持てる pending review は 1 つだけのため）。追記の途中で失敗した場合は、何件目まで追加できたかを報告し、自動で再試行しない。1 件目で失敗した場合は、GraphQL が拒否される環境（クラウドセッションなど）向けの案内もエラーに含まれる。GraphQL 自体が拒否されたとエラーから分かる場合に限り、その案内をユーザーに伝え、既存の pending review を submit するか破棄してもらってから再実行するか、GraphQL が使える手元の環境で実行する。ほかの原因なら、既存の review には手を付けずエラーを報告する。ユーザーの書きかけのコメントを失うおそれがあるため、エージェントが既存の review を削除して作り直すことはしない。POST の成否が不明な場合も自動で再試行せず、pending review の有無を一度確認して結果を報告する。レビューの submit は常にユーザーが GitHub 上で行う。
+既存の pending review がある場合は、新規 review を作らず、GraphQL の `addPullRequestReviewThread` でその review にコメントを追記する（GitHub では 1 人が持てる pending review は 1 つだけのため）。追記の途中で失敗した場合は、何件目まで追加できたかを報告し、自動で再試行しない。1 件目で失敗した場合は、GraphQL が拒否される環境（クラウドセッションなど）向けの案内もエラーに含まれるので、当てはまるかを確かめてユーザーに伝える。ユーザーの書きかけのコメントを失うおそれがあるため、エージェントが既存の review を削除して作り直すことはしない。POST の成否が不明な場合も自動で再試行せず、pending review の有無を一度確認して結果を報告する。レビューの submit は常にユーザーが GitHub 上で行う。
