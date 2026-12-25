@@ -16,7 +16,6 @@ set --global --export LANG en_US.UTF-8
 set --global --export LC_ALL en_US.UTF-8
 
 if status is-interactive
-    set --global --export LSCOLORS gx
     set --global fish_greeting
     set --global __fish_git_prompt_showdirtystate 1
     fish_vi_key_bindings
